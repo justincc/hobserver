@@ -10,6 +10,22 @@ and provider-spec vocabularies) may still change between releases — see
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-04
+
+### Added
+
+- **Mem0 `mem0_search` events have formatted and raw tabs.** The formatted
+  tab lists the hit count, then each hit's memory with its score and id.
+
+### Fixed
+
+- **Follow mode opens turns that started or finished while the browser was
+  closed,** preferring the newest turn still running. See
+  `docs/design/live-pages.md`.
+
+- **A page restored from the browser's cache refreshes at once** rather than
+  waiting for the log to grow.
+
 ## [0.3.6] - 2026-11-08
 
 ### Added
@@ -266,7 +282,8 @@ so the history here begins at 0.3.0.
   only where trusted parties can reach it. Log content is HTML-escaped and
   rendered without raw HTML. See `SECURITY.md` for the full trust model.
 
-[Unreleased]: https://github.com/justincc/hobserver/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/justincc/hobserver/compare/v0.3.7...HEAD
+[0.3.7]: https://github.com/justincc/hobserver/releases/tag/v0.3.7
 [0.3.6]: https://github.com/justincc/hobserver/releases/tag/v0.3.6
 [0.3.5]: https://github.com/justincc/hobserver/releases/tag/v0.3.5
 [0.3.4]: https://github.com/justincc/hobserver/releases/tag/v0.3.4
