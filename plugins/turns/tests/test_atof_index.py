@@ -654,3 +654,17 @@ def test_hydration_reads_a_payload_back_with_the_same_shapes(tmp_path, log):
     assert turn.spans[0].payload_elided          # the payload was too big
     _hydrate(turn, str(log), shapes)
     assert turn.spans[0].usage["prompt_tokens"] == 4000
+
+
+def test_a_rebuild_records_its_speed_for_the_next_estimate(index, log):
+    # Nothing timed yet: no estimate rather than a guess.
+    write(log, mark("a", 1), mark("b", 2))
+    assert index.rebuild_seconds_estimate() is None
+    state = index.refresh()
+    assert state.action == "rebuilt"
+    # The log as it stands at the speed that rebuild ran.
+    estimate = index.rebuild_seconds_estimate()
+    assert estimate == pytest.approx(state.seconds, rel=0.01)
+    # A doubled log is estimated at twice as long.
+    append(log, *[mark(f"c{i}", 3 + i) for i in range(2)])
+    assert index.rebuild_seconds_estimate() > estimate

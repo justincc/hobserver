@@ -243,6 +243,10 @@ def project(event: AtofEvent) -> dict:
 
 # --- the index ------------------------------------------------------------
 
+# The meta key holding the last rebuild's speed, in log bytes per second.
+REBUILD_RATE_KEY = "rebuild_bytes_per_second"
+
+
 class IndexState:
     """What the last refresh did, for the console and `/_status`."""
 
@@ -378,6 +382,20 @@ class AtofIndex:
             with self._db() as conn:
                 return self._staleness(conn, _read_meta(conn))
 
+    def rebuild_seconds_estimate(self) -> Optional[float]:
+        """Roughly how long a from-scratch rebuild of the log as it stands
+        would take: its size at the speed the last rebuild of this index ran.
+        None when no rebuild has been timed yet, or the log cannot be read."""
+        with self._lock:
+            with self._db() as conn:
+                rate = _read_meta(conn).get(REBUILD_RATE_KEY)
+        try:
+            rate = float(rate)
+            size = file_size(self.log_path)
+        except (TypeError, ValueError, OSError):
+            return None
+        return size / rate if rate > 0 else None
+
     def refresh(self) -> IndexState:
         with self._lock:
             started = time.time()
@@ -388,7 +406,14 @@ class AtofIndex:
                     state = self._rebuild(conn, reason)
                 else:
                     state = self._extend(conn, meta)
-            state.seconds = time.time() - started
+                state.seconds = time.time() - started
+                # The speed of this rebuild is what the next one is estimated
+                # from (`rebuild_seconds_estimate`). `meta` outlives a rebuild,
+                # so the figure carries over to the next one.
+                if (state.action == "rebuilt" and state.seconds > 0
+                        and state.indexed_bytes > 0):
+                    _write_meta(conn, {REBUILD_RATE_KEY: str(
+                        state.indexed_bytes / state.seconds)})
             self.state = state
             return state
 

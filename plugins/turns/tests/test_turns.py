@@ -3444,6 +3444,40 @@ def test_startup_reports_reusing_the_cache(tmp_path, capsys):
     assert "Turns: ATOF index reused from cache" in capsys.readouterr().out
 
 
+def test_startup_says_how_big_a_coming_rebuild_is_and_how_long(tmp_path,
+                                                                capsys):
+    from plugins.turns import _warm_index
+    atof = write_atof(tmp_path, [mark_line("hermes.turn.start", 1_000_000,
+                                           session="s1", turn="t1")])
+    app = _warm_app(tmp_path, atof)
+    _warm_index(app)
+    first = capsys.readouterr().out
+    assert "no earlier rebuild to estimate the time from" in first
+
+    # A rebuild that has been timed is what the next one is estimated from:
+    # force a rebuild, at a known recorded speed of one byte a second.
+    import sqlite3
+    with sqlite3.connect(app.config["ATOF_INDEX_DB"]) as conn:
+        conn.execute("UPDATE meta SET value = 'stale' "
+                     "WHERE key = 'code_fingerprint'")
+        conn.execute("UPDATE meta SET value = '1' "
+                     "WHERE key = 'rebuild_bytes_per_second'")
+    _warm_index(app)
+    second = capsys.readouterr().out
+    size = atof.stat().st_size
+    assert f"{size} B to read, about" in second
+    assert "at the last rebuild's speed" in second
+
+
+def test_a_rough_duration_names_the_unit_worth_saying():
+    from plugins.turns import _duration_human
+    assert _duration_human(0.2) == "1s"
+    assert _duration_human(40) == "40s"
+    assert _duration_human(200) == "3 min"
+    assert _duration_human(3600) == "1 h"
+    assert _duration_human(4200) == "1 h 10 min"
+
+
 def test_startup_is_silent_when_the_log_is_absent(tmp_path, capsys):
     from plugins.turns import _warm_index
     _warm_index(_warm_app(tmp_path, tmp_path / "nope.jsonl"))

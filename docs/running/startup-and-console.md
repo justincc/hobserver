@@ -50,6 +50,7 @@ rather than felt as a hang on the first page:
 
 ```
 Turns: ATOF index reused from cache (662,786 lines)
+Turns: ATOF index is stale (the reader that derived it has changed); rebuilding — 1.9 GB to read, about 19s at the last rebuild's speed
 Turns: ATOF index rebuilt in 18.8s (662,786 lines) — the reader that derived it has changed
 ```
 
@@ -60,7 +61,8 @@ Two things to expect from it:
 
 - **A from-scratch build takes roughly ten seconds per gigabyte of log**, once.
   When a rebuild is coming the tab says so first, so the pause that follows is
-  accounted for. Later starts reuse the cache, which is the point of persisting
+  accounted for. That line gives the log's size, and an estimate of the time
+  based on how fast the last rebuild ran. The first build has no estimate. Later starts reuse the cache, which is the point of persisting
   it, and report `reused`.
 - **Editing `atof_reader.py`, `spans.py`, `assembler.py` or `atof_index.py`
   forces a rebuild**, because the stored fields mean whatever those files meant

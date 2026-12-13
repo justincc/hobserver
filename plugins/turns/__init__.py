@@ -459,6 +459,33 @@ def _index_report(state) -> str:
     return f"ATOF index reused from cache ({lines})"
 
 
+def _duration_human(seconds: float) -> str:
+    """A rough duration, to the unit worth saying: 40s, 3 min, 1 h 10 min."""
+    seconds = max(1, round(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+
+
+def _rebuild_estimate(index) -> str:
+    """How long the coming rebuild should take, for the line said before it:
+    the log's size at the speed of the last timed rebuild, or just the size
+    when there has been none."""
+    try:
+        size = bytes_human(file_size(index.log_path))
+    except OSError:
+        return "this can take some time on a large log"
+    estimate = index.rebuild_seconds_estimate()
+    if estimate is None:
+        return f"{size} to read, no earlier rebuild to estimate the time from"
+    return (f"{size} to read, about {_duration_human(estimate)} at the "
+            "last rebuild's speed")
+
+
 def _warm_index(app):
     """Bring the index up to date once at startup, and say on the console
     whether that reused the cache or rebuilt it.
@@ -485,8 +512,8 @@ def _warm_index(app):
         # unexplained pause is exactly who this line is for.
         reason = index.rebuild_pending()
         if reason is not None:
-            console(f"Turns: ATOF index is stale ({reason}); rebuilding — this "
-                    "can take some time on a large log…")
+            console(f"Turns: ATOF index is stale ({reason}); rebuilding — "
+                    f"{_rebuild_estimate(index)}")
         state = index.refresh()
     except Exception as exc:  # noqa: BLE001 - a bad index must not stop serving
         console(f"Turns: could not read the ATOF index "
