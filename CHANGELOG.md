@@ -10,6 +10,14 @@ and provider-spec vocabularies) may still change between releases — see
 
 ## [Unreleased]
 
+### Added
+
+- **`process_manage` spans show what came back.** A background-process call
+  shows its status, exit code and whether the process is still running. In
+  detail it shows the command, timings, hermes' note (including when a wait
+  was clamped) and the output it returned. See
+  `docs/design/span-rendering.md`.
+
 ## [0.3.7] - 2026-12-04
 
 ### Added

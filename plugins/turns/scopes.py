@@ -25,7 +25,7 @@ from dataclasses import replace
 
 from scope_spec import (Alt, Diff, Each, Field, Full, Items, Link,
                                         Row, Scope, const, first, item, joined,
-                                        mapped, payload)
+                                        mapped, payload, payload_end)
 
 
 def _view_skill_label(_name):
@@ -69,8 +69,8 @@ _RESULT_IN_PROMPT = Link(
                 "model, in the full prompt of the next llm call."),
     layer="detail", new_tab=True)
 
-# The same link worded for tools that run code (execute_code, terminal), whose
-# result is the output of what they ran.
+# The same link worded for tools whose result is the output of what they ran
+# (execute_code, process_manage, terminal).
 _OUTPUT_IN_PROMPT = replace(
     _RESULT_IN_PROMPT, text=const("↗ view output"),
     title=const("Jump to this call's output where it was fed back to the "
@@ -163,6 +163,34 @@ def _path_end(path):
     parts = path.rstrip("/").split("/")
     return path if len(parts) <= 3 else "…/" + "/".join(parts[-2:])
 
+
+# A background terminal process, polled, waited on, read or signalled. The
+# summary says what was done to which process and how it stood afterwards;
+# detail adds the command it is running, the numbers of the call, hermes'
+# note to the model (where a clamped wait says so) and the last line printed,
+# which opens the whole output tail the call returned.
+PROCESS_MANAGE = Scope(rows=[
+    Row([Field(payload("action"), deco="action"),
+         Field(payload("session_id"), font="mono"),
+         Field(payload_end("status"), deco="tag", sep_if=payload_end("status")),
+         Field("process_exit"),
+         Field("process_still_running", deco="cat")]),
+    Row([Field(payload_end("command"), font="mono", clip="wrap")],
+        layer="detail"),
+    Row([Field("process_facts", deco="cat")], layer="detail"),
+    Row([Field("process_note", clip="wide-wrap")], layer="detail"),
+    Row([Field(payload("data"), font="mono", clip="wide-wrap", label="data")],
+        layer="detail"),
+    Row([Field("process_output_last_line", font="mono", clip="wide",
+               full="output", title=False)], layer="detail"),
+    _OUTPUT_IN_PROMPT,
+], fulls=[
+    Full(key="output", source="process_output", render="text",
+         title=const("Process output"),
+         note=const("The output this call returned, verbatim from its end "
+                    "payload: the tail of what the process had printed by "
+                    "then, not necessarily all of it.")),
+])
 
 # The summary line carries what came back as hermes' own `total_count`, and
 # the path shortened to its end (full on hover). Detail mode has the full path,
@@ -422,6 +450,7 @@ SCOPES = {
     "execute_code": EXECUTE_CODE,
     "memory": MEMORY,
     "patch": PATCH,
+    "process_manage": PROCESS_MANAGE,
     "read_file": FILE_PATH,
     "write_file": FILE_PATH,   # out of order: one spec with read_file
     "search_files": SEARCH_FILES,

@@ -565,6 +565,34 @@ def test_tool_describe_names_and_returned_schema_render(tmp_path):
     assert "1 returned" in full
 
 
+def test_process_manage_wait_shows_its_outcome_command_and_output(tmp_path):
+    end = ('{"status": "timeout", "command": "python3 ocr.py 95 125",'
+           ' "output": "[notice] To update, run: pip install --upgrade pip\\n",'
+           ' "process_running": true, "timeout_note": "Requested wait of 600s'
+           ' was clamped to configured limit of 180s."}')
+    lines = [
+        mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),
+        *scope_lines("P1", "tool", 1_100_000, 1_300_000, name="process_manage",
+                     session="s1", turn="t1",
+                     start_data={"action": "wait",
+                                 "session_id": "proc_98d63d5be800",
+                                 "timeout": 600},
+                     end_data=end),
+        mark_line("hermes.turn.end", 2_000_000, session="s1", turn="t1"),
+    ]
+    client = make_client(tmp_path, str(write_atof(tmp_path, lines)))
+    page = client.get("/turns/turn/s1/1000000").get_data(as_text=True)
+    assert ">wait<" in page and ">proc_98d63d5be800<" in page
+    assert ">timeout<" in page and "still running" in page
+    assert ">python3 ocr.py 95 125<" in page
+    assert "timeout 600s" in page
+    assert "clamped to configured limit of 180s" in page
+    assert "[notice] To update, run: pip install --upgrade pip" in page
+    full = client.get("/turns/span/P1/output").get_data(as_text=True)
+    assert "Process output" in full
+    assert "pip install --upgrade pip" in full
+
+
 def _skills_list_page(tmp_path, start_data, end_data):
     lines = [
         mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),

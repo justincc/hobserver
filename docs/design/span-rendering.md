@@ -987,6 +987,30 @@ Detail mode adds what the summary line cannot carry: the two replaced sides
 for replace, the whole V4A text for patch. Never the end payload's
 `diff`/`files_modified`/`lint` — nothing reads those today.
 
+### process_manage — `action` / `session_id`, and how the process stood
+
+Checked against `process_manage` in `$HERMES_SOURCE/tools/process_registry.py`.
+The end payload's keys depend on the action. Poll returns `output_preview`, pid
+and uptime. Wait, log and kill return `output`. Wait also returns
+`process_running` and a `timeout_note`. An exited process adds `exit_code` and
+`completion_reason`, and list returns `processes`.
+
+- **Summary**: the action, the process id, the returned `status` as a tag,
+  `exit N` once there is a code, and `still running` when a wait ended with
+  the process alive.
+- **Detail**: the command it is running, then one line of the call's numbers
+  (`Span.process_facts`): the timeout, offset and limit asked for, pid,
+  uptime, end reason, lines shown, output cut. Then hermes' note to the model,
+  which is where a wait clamped to `TERMINAL_TIMEOUT` says so, since the
+  requested `timeout` is not what ran. Then the `data` sent for
+  write/submit/handoff, and the last line printed. That line opens the whole
+  returned output (the `output` `Full`). The shared **"↗ view output"** link
+  comes last.
+
+**On the prompt page**, the result gets the terminal result's formatted tab
+(`_read_process_result`), with poll's `output_preview` read as the output
+and `timeout_note` and `note` among the notes. A list result stays raw.
+
 ### search_files — `pattern` / `file_glob` / `path`, and what came back
 
 `read_search_files` (spans.py) reads the result once for both pages. It is

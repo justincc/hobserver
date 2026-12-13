@@ -2065,3 +2065,100 @@ def test_arguments_that_are_not_an_object_are_no_reading():
     assert read_call_arguments({"arguments": "[1, 2]"}) is None
     assert read_call_arguments({}) is None
     assert read_call_arguments({"arguments": "{}"}) == []
+
+
+# --- process_manage -------------------------------------------------------
+# Result shapes from `ProcessRegistry.wait` / `.poll` / `.list_sessions` in
+# hermes' tools/process_registry.py.
+
+WAIT_TIMEOUT = {
+    "status": "timeout", "command": "python3 ocr.py",
+    "output": "[notice] pip\nstill going\n", "process_running": True,
+    "timeout_note": "Requested wait of 600s was clamped to configured limit "
+                    "of 180s. Wait window of 180s elapsed."}
+
+
+def _process_span(start, end):
+    lines = [
+        *session_scope_lines("s1"),
+        mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),
+        *scope_lines("P1", "tool", 1_100_000, 1_200_000, name="process_manage",
+                     session="s1", turn="t1", start_data=start,
+                     end_data=json.dumps(end)),
+        mark_line("hermes.turn.end", 2_000_000, session="s1", turn="t1"),
+    ]
+    (span,) = assemble_lines(lines).sessions[0].turns[0].spans
+    return span
+
+
+def test_a_timed_out_wait_reads_as_still_running_with_its_clamp_note():
+    span = _process_span({"action": "wait", "session_id": "proc_1",
+                          "timeout": 600}, WAIT_TIMEOUT)
+    assert span.process_still_running == "still running"
+    assert span.process_exit is None
+    assert span.process_facts == "timeout 600s"
+    assert span.process_note.startswith("Requested wait of 600s was clamped")
+    assert span.process_output_last_line == "still going"
+
+
+def test_an_exited_process_reads_its_exit_code_and_reason():
+    span = _process_span({"action": "wait", "session_id": "proc_1"},
+                         {"status": "exited", "command": "make",
+                          "exit_code": 2, "completion_reason": "exited",
+                          "output": "error\n", "output_cut": 1200})
+    assert span.process_exit == "exit 2"
+    assert span.process_still_running is None
+    assert span.process_facts == "exited · output cut by 1,200 chars"
+
+
+def test_a_poll_reads_its_preview_pid_and_uptime_and_does_not_repeat_running():
+    span = _process_span({"action": "poll", "session_id": "proc_1"},
+                         {"session_id": "proc_1", "command": "sleep 99",
+                          "status": "running", "pid": 4321,
+                          "uptime_seconds": 12, "output_preview": "tick\n",
+                          "process_running": True})
+    assert span.process_facts == "pid 4321 · uptime 12s"
+    assert span.process_still_running is None
+    assert span.process_output == "tick\n"
+
+
+def test_a_list_counts_its_processes():
+    span = _process_span({"action": "list"},
+                         {"processes": [{"session_id": "a"},
+                                        {"session_id": "b"}]})
+    assert span.process_facts == "2 processes"
+    assert span.process_output is None
+
+
+def test_process_readings_are_none_on_another_tool():
+    lines = [
+        *session_scope_lines("s1"),
+        mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),
+        *scope_lines("T1", "tool", 1_100_000, 1_200_000, name="terminal",
+                     session="s1", turn="t1", start_data={"timeout": 5},
+                     end_data=json.dumps(WAIT_TIMEOUT)),
+        mark_line("hermes.turn.end", 2_000_000, session="s1", turn="t1"),
+    ]
+    (span,) = assemble_lines(lines).sessions[0].turns[0].spans
+    assert span.process_facts is None and span.process_note is None
+    assert span.process_still_running is None
+
+
+def test_process_result_is_read_with_its_notes_for_the_prompt_page():
+    reading = read_tool_result("process_manage", json.dumps(WAIT_TIMEOUT))
+    command = reading["command"]
+    assert command["output"] == WAIT_TIMEOUT["output"]
+    assert [n["key"] for n in command["notes"]] == ["timeout_note"]
+    assert {f["key"] for f in command["fields"]} == {
+        "status", "command", "process_running"}
+
+
+def test_a_poll_result_reads_its_preview_as_the_output():
+    reading = read_tool_result("process_manage", json.dumps(
+        {"status": "running", "output_preview": "tick", "pid": 1}))
+    assert reading["command"]["output"] == "tick"
+
+
+def test_a_process_list_result_stays_raw():
+    assert read_tool_result("process_manage", json.dumps(
+        {"processes": []})) is None

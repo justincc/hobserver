@@ -759,6 +759,112 @@ class Span:
     def workdir(self) -> Optional[str]:
         return self._start_str("workdir")
 
+    # --- process_manage -------------------------------------------------
+    # hermes' handle on a background terminal process (`process_manage` in
+    # $HERMES_SOURCE/tools/process_registry.py). The start payload is the
+    # call (`action`, `session_id`, then `timeout` / `offset` / `limit` /
+    # `data` by action); the end payload — a JSON string on the nemo-relay
+    # route — is the registry's answer, whose keys vary by action: poll gives
+    # `output_preview`, `uptime_seconds` and `pid`; wait, log and kill give
+    # `output`; wait adds `process_running` and a `timeout_note`; an exited
+    # process adds `exit_code` and `completion_reason`; list gives `processes`.
+
+    def _process_end(self) -> Optional[dict]:
+        return _as_dict(self.end_data) if self.name == "process_manage" else None
+
+    @property
+    def process_exit(self) -> Optional[str]:
+        """`exit N` once the process has an exit code."""
+        end = self._process_end()
+        code = end.get("exit_code") if end else None
+        if isinstance(code, bool) or not isinstance(code, int):
+            return None
+        return f"exit {code}"
+
+    @property
+    def process_still_running(self) -> Optional[str]:
+        """`still running` when a wait ended with the process alive. Only
+        said when `status` does not already say it (poll's `running`)."""
+        end = self._process_end()
+        if end and end.get("process_running") is True \
+                and end.get("status") != "running":
+            return "still running"
+        return None
+
+    @property
+    def process_facts(self) -> Optional[str]:
+        """The call's numbers on one line: the wait asked for, the log page
+        asked for, and the process' pid, uptime, end reason and log size."""
+        start = _as_dict(self.start_data) if self.name == "process_manage" else None
+        end = self._process_end() or {}
+        start = start or {}
+
+        def number(data, key):
+            value = data.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+        facts = []
+        if (timeout := number(start, "timeout")) is not None:
+            facts.append(f"timeout {timeout}s")
+        if (offset := number(start, "offset")) is not None:
+            facts.append(f"offset {offset}")
+        if (limit := number(start, "limit")) is not None:
+            facts.append(f"limit {limit}")
+        if (pid := number(end, "pid")) is not None:
+            facts.append(f"pid {pid}")
+        if (uptime := number(end, "uptime_seconds")) is not None:
+            facts.append(f"uptime {uptime}s")
+        reason = end.get("completion_reason")
+        if isinstance(reason, str) and reason:
+            facts.append(reason)
+        showing, total = end.get("showing"), number(end, "total_lines")
+        if isinstance(showing, str) and showing and total is not None:
+            facts.append(f"{showing} of {total}")
+        if (cut := number(end, "output_cut")) is not None and cut > 0:
+            facts.append(f"output cut by {cut:,} chars")
+        processes = end.get("processes")
+        if isinstance(processes, list):
+            facts.append(f"{len(processes)} process"
+                         + ("" if len(processes) == 1 else "es"))
+        return " · ".join(facts) or None
+
+    @property
+    def process_note(self) -> Optional[str]:
+        """hermes' sentence to the model about the call — a wait's
+        `timeout_note` (which says when a requested wait was clamped), or a
+        `note` on any other action."""
+        end = self._process_end()
+        if not end:
+            return None
+        for key in ("timeout_note", "note"):
+            value = end.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return None
+
+    @property
+    def process_output(self) -> Optional[str]:
+        """What the process printed, as far as this call returned it: the
+        output tail, or poll's preview of it."""
+        end = self._process_end()
+        if not end:
+            return None
+        for key in ("output", "output_preview"):
+            value = end.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+        return None
+
+    @property
+    def process_output_last_line(self) -> Optional[str]:
+        """The last line the process printed, for the row the whole output
+        opens from."""
+        output = self.process_output
+        if output is None:
+            return None
+        return next(line for line in reversed(output.splitlines())
+                    if line.strip())
+
     # file tool scopes (patch, read_file, write_file, search_files, …)
     # carry the operated-on path in their start payload
     @property
@@ -2059,7 +2165,33 @@ def _read_session_search_result(text: str) -> Optional[dict]:
 # This tab's readings of hermes' own tools' results. Another system's tool is
 # read by whoever owns it, contributed as `RESULT_READERS` beside its specs
 # and merged over this table (ADR 26).
+_PROCESS_NOTE_KEYS = ("timeout_note", "note")
+
+
+def _read_process_result(text: str) -> Optional[dict]:
+    """A process_manage result for the prompt page, in the same command
+    reading a terminal result gets. poll names its output `output_preview`,
+    read here as the output; `timeout_note` and `note` are hermes' sentences
+    to the model, so they sit with the notes. A `list` result (`processes`)
+    has no output and stays a raw dump."""
+    data = _parse_json_payload(text)
+    if not isinstance(data, dict):
+        return None
+    if "output" not in data and isinstance(data.get("output_preview"), str):
+        data = {("output" if k == "output_preview" else k): v
+                for k, v in data.items()}
+    reading = _read_command_result(json.dumps(data))
+    if reading is None:
+        return None
+    command = reading["command"]
+    moved = [f for f in command["fields"] if f["key"] in _PROCESS_NOTE_KEYS]
+    command["fields"] = [f for f in command["fields"] if f not in moved]
+    command["notes"] = moved + command["notes"]
+    return reading
+
+
 RESULT_READERS = {"execute_code": _read_command_result,
+                  "process_manage": _read_process_result,
                   "terminal": _read_command_result,
                   "search_files": _read_search_files_result,
                   "session_search": _read_session_search_result,
