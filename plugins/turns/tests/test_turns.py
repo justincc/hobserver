@@ -588,6 +588,13 @@ def test_process_manage_wait_shows_its_outcome_command_and_output(tmp_path):
     assert "timeout 600s" in page
     assert "clamped to configured limit of 180s" in page
     assert "[notice] To update, run: pip install --upgrade pip" in page
+    # the action, command, hermes' note and last output line are each named,
+    # in the key column so their values start at one edge
+    for label in ("action", "command", "asked", "note to model", "last line"):
+        assert f'<span class="gen-key key-col list-item">{label}</span>' in page
+        # the column is 14ch (see test_the_llm_value_rows_start_at_one_edge);
+        # a longer label would push its value off the edge
+        assert len(label) < 14, label
     full = client.get("/turns/span/P1/output").get_data(as_text=True)
     assert "Process output" in full
     assert "pip install --upgrade pip" in full

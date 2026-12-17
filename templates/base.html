@@ -666,8 +666,8 @@
        space: `finish_reason` at 13, hence 14ch. Widening it moves all four
        together, which is the point — a row that overflowed the column would
        be the only one whose value did not line up.
-       Not part of the spec vocabulary: a declared Field cannot ask for it,
-       and the hand-written macro that can is the only user. */
+       A declared Field asks for it with `key_col=True` (process_manage's
+       rows use it), so its labels share this width too. */
     .span-detail .gen-key.key-col { min-width: 14ch; }
     /* A short value beside its key: the finish reason, and every figure in
        the token tree. Deliberately not .mode-tag — these are payload values

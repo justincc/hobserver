@@ -389,6 +389,10 @@ class Field:
 
     prefix     literal text inside the element, before the value ("in ").
     label      literal text in its own `<span>` before the element.
+    key_col    draw `label` as a key in a column of its own: monospace and
+               faint, a fixed width so the values of every row using it
+               start at one edge, and shown in detail mode only. For a scope
+               whose detail rows read down as a list of named values.
     transform  callable applied to the displayed text; `title` keeps the
                original, so a path can read as ~/x and still hover in full.
     title      hover text. Defaults to the untransformed value, or to none
@@ -420,6 +424,7 @@ class Field:
     deco: Optional[str] = None
     prefix: str = ""
     label: Optional[str] = None
+    key_col: bool = False
     transform: Optional[Callable[[str], str]] = None
     title: Any = None
     more: Any = None
@@ -475,6 +480,7 @@ class Field:
             "segments": segments,
             "title": title,
             "label": self.label,
+            "label_cls": "gen-key key-col list-item" if self.key_col else None,
             "lrm": self.clip == "tail",
             "more": more_count if more_count > 0 else 0,
             "copy_text": raw if self.copy else None,

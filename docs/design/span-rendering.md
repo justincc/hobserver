@@ -247,8 +247,8 @@ what it means is left to the tooltip that was always carrying it.
   not as the whole class string: `finish_reason` carries `.list-item` beside
   it, and an exact match silently dropped the longest label from the check.
 
-  It is not part of the spec vocabulary: a declared `Field` cannot ask for
-  it, and the hand-written macro is its only user.
+  A declared `Field` asks for it with `key_col=True`, which is how
+  `process_manage`'s labelled rows line up the same way.
 - **How hard it was asked to think** — `reasoning`, detail-only, under
   `response` and the **one row read from the start payload** rather than the
   end: it is a request parameter, `content.reasoning.effort`
@@ -998,14 +998,20 @@ and uptime. Wait, log and kill return `output`. Wait also returns
 - **Summary**: the action, the process id, the returned `status` as a tag,
   `exit N` once there is a code, and `still running` when a wait ended with
   the process alive.
-- **Detail**: the command it is running, then one line of the call's numbers
-  (`Span.process_facts`): the timeout, offset and limit asked for, pid,
-  uptime, end reason, lines shown, output cut. Then hermes' note to the model,
+- **Detail**: the command it is running, then the timeout, offset and limit
+  asked for (`Span.process_asked`), then how the process stood
+  (`Span.process_facts`): pid, uptime, end reason, lines shown, output cut.
+  Then hermes' note to the model,
   which is where a wait clamped to `TERMINAL_TIMEOUT` says so, since the
   requested `timeout` is not what ran. Then the `data` sent for
   write/submit/handoff, and the last line printed. That line opens the whole
   returned output (the `output` `Full`). The shared **"↗ view output"** link
   comes last.
+- **Labels**: the action, the command, what was `asked`, how the `process`
+  stood, hermes' note (`note to model`), the `data` and the last line
+  (`last line`) each carry a label in the key column
+  (`key_col`), so their values start at one edge. The labels show in detail
+  mode only; collapsed, the summary line reads as before.
 
 **On the prompt page**, the result gets the terminal result's formatted tab
 (`_read_process_result`), with poll's `output_preview` read as the output

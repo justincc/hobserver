@@ -294,6 +294,13 @@ _PATCH_FILE_HEADERS = ("*** Update File:", "*** Add File:",
                        "*** Delete File:", "*** Move File:")
 
 
+def _process_number(data, key):
+    """An int under `key` in a process_manage payload, or None; a bool is
+    not a number here."""
+    value = data.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 @dataclass
 class Span:
     uuid: str
@@ -792,24 +799,27 @@ class Span:
         return None
 
     @property
-    def process_facts(self) -> Optional[str]:
-        """The call's numbers on one line: the wait asked for, the log page
-        asked for, and the process' pid, uptime, end reason and log size."""
-        start = _as_dict(self.start_data) if self.name == "process_manage" else None
-        end = self._process_end() or {}
-        start = start or {}
-
-        def number(data, key):
-            value = data.get(key)
-            return value if isinstance(value, int) and not isinstance(value, bool) else None
-
+    def process_asked(self) -> Optional[str]:
+        """What the call asked for, on one line: the wait and the log page.
+        A wait clamped to hermes' limit ran for less than this, which
+        `process_note` says."""
+        start = (_as_dict(self.start_data) or {}) if self.name == "process_manage" else {}
         facts = []
-        if (timeout := number(start, "timeout")) is not None:
+        if (timeout := _process_number(start, "timeout")) is not None:
             facts.append(f"timeout {timeout}s")
-        if (offset := number(start, "offset")) is not None:
+        if (offset := _process_number(start, "offset")) is not None:
             facts.append(f"offset {offset}")
-        if (limit := number(start, "limit")) is not None:
+        if (limit := _process_number(start, "limit")) is not None:
             facts.append(f"limit {limit}")
+        return " · ".join(facts) or None
+
+    @property
+    def process_facts(self) -> Optional[str]:
+        """How the process stood, on one line: its pid, uptime, end reason
+        and log size, or the count of a list."""
+        end = self._process_end() or {}
+        number = _process_number
+        facts = []
         if (pid := number(end, "pid")) is not None:
             facts.append(f"pid {pid}")
         if (uptime := number(end, "uptime_seconds")) is not None:

@@ -2096,7 +2096,9 @@ def test_a_timed_out_wait_reads_as_still_running_with_its_clamp_note():
                           "timeout": 600}, WAIT_TIMEOUT)
     assert span.process_still_running == "still running"
     assert span.process_exit is None
-    assert span.process_facts == "timeout 600s"
+    # the wait asked for is its own reading; nothing came back to report
+    assert span.process_asked == "timeout 600s"
+    assert span.process_facts is None
     assert span.process_note.startswith("Requested wait of 600s was clamped")
     assert span.process_output_last_line == "still going"
 
@@ -2118,6 +2120,7 @@ def test_a_poll_reads_its_preview_pid_and_uptime_and_does_not_repeat_running():
                           "uptime_seconds": 12, "output_preview": "tick\n",
                           "process_running": True})
     assert span.process_facts == "pid 4321 · uptime 12s"
+    assert span.process_asked is None
     assert span.process_still_running is None
     assert span.process_output == "tick\n"
 
@@ -2141,6 +2144,7 @@ def test_process_readings_are_none_on_another_tool():
     ]
     (span,) = assemble_lines(lines).sessions[0].turns[0].spans
     assert span.process_facts is None and span.process_note is None
+    assert span.process_asked is None
     assert span.process_still_running is None
 
 
