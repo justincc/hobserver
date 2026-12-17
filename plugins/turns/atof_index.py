@@ -151,23 +151,118 @@ def code_fingerprint(usage_shapes=None) -> str:
     this tree does, so editing one invalidates an index built before the
     edit and the counts stay current (ADR 11).
     """
-    digest = hashlib.sha256()
+    return _code_state(usage_shapes)[0]
+
+
+def _fingerprinted_modules(usage_shapes=None) -> list:
+    """The modules `code_fingerprint` hashes, in hashing order."""
     modules = [_atof_reader, _providers, _spans, _assembler,
                sys.modules[__name__]]
     for name in _providers.shape_modules(usage_shapes or ()):
         module = sys.modules.get(name)
         if module is not None and module not in modules:
             modules.append(module)
-    for module in modules:
+    return modules
+
+
+# What `_code_state` records for a module whose source could not be read.
+UNREADABLE = "unreadable"
+
+
+def _code_state(usage_shapes=None) -> Tuple[str, Dict[str, str]]:
+    """The code fingerprint, and the sha256 of each module behind it, keyed
+    by module name. A module installed without its source is left out of the
+    per-module record; one whose source cannot be read is recorded as
+    `UNREADABLE`."""
+    digest = hashlib.sha256()
+    per_module: Dict[str, str] = {}
+    for module in _fingerprinted_modules(usage_shapes):
         path = getattr(module, "__file__", None)
         if not path:
             continue
         try:
             with open(path, "rb") as handle:
-                digest.update(handle.read())
+                source = handle.read()
         except OSError:          # installed without sources: fall back to
             digest.update(b"?")  # INDEX_VERSION alone
-    return digest.hexdigest()
+            per_module[module.__name__] = UNREADABLE
+            continue
+        digest.update(source)
+        per_module[module.__name__] = hashlib.sha256(source).hexdigest()
+    return digest.hexdigest(), per_module
+
+
+def _file_names(module_names) -> str:
+    """Modules named as the files a reader would open: a path relative to
+    this app's root for its own modules, the full path for a contributed
+    one, and the module name for one no longer loaded."""
+    root = os.path.dirname(os.path.abspath(_providers.__file__))
+    names = []
+    for name in module_names:
+        path = getattr(sys.modules.get(name), "__file__", None)
+        if not path:
+            names.append(name)
+            continue
+        path = os.path.abspath(path)
+        inside = os.path.commonpath([root, path]) == root
+        names.append(os.path.relpath(path, root) if inside else path)
+    return ", ".join(names)
+
+
+class Reason(str):
+    """Why an index is stale: a short phrase, said in both startup lines,
+    with an optional `note` — one sentence saying what the phrase usually
+    means and what to check, printed once under the "is stale" line."""
+
+    note: Optional[str] = None
+
+    def __new__(cls, text: str, note: Optional[str] = None):
+        self = super().__new__(cls, text)
+        self.note = note
+        return self
+
+
+_CRASH_NOTE = ("No code has changed. This usually follows a crash or storage "
+               "fault; the rebuild repairs it, and nothing else needs doing.")
+
+
+def code_change_reason(recorded: Optional[str], usage_shapes=None) -> Reason:
+    """Why the code fingerprint no longer matches, said per module.
+
+    `recorded` is the index's `CODE_MODULES_KEY` meta value. A crash can
+    stale an index without any code changing, and this is what tells the
+    two apart: a real edit names the modules that changed; a mismatch with
+    every module unchanged means the stored fingerprint itself is damaged;
+    a module that could not be read is named as such.
+    """
+    current = _code_state(usage_shapes)[1]
+    unreadable = sorted(n for n, h in current.items() if h == UNREADABLE)
+    if unreadable:
+        return Reason(
+            f"could not read {_file_names(unreadable)} to check the code that "
+            "built it",
+            "Usually a file briefly missing during a git checkout, rebase or "
+            "stash, otherwise a storage fault. If the file reads at the next "
+            "start, that start rebuilds once more.")
+    if recorded is None:
+        return Reason(
+            "the code that built it has changed",
+            "This index was built before it recorded which file changed; "
+            "later rebuilds name the file.")
+    try:
+        stored = json.loads(recorded)
+        if not isinstance(stored, dict):
+            raise ValueError
+    except ValueError:
+        return Reason("its record of the code that built it is damaged",
+                      _CRASH_NOTE)
+    changed = sorted(n for n in set(stored) | set(current)
+                     if stored.get(n) != current.get(n))
+    if not changed:
+        return Reason("its record of the code that built it is damaged",
+                      _CRASH_NOTE)
+    return Reason(
+        f"the code that built it has changed: {_file_names(changed)}")
 
 
 # --- projections ----------------------------------------------------------
@@ -245,6 +340,10 @@ def project(event: AtofEvent) -> dict:
 
 # The meta key holding the last rebuild's speed, in log bytes per second.
 REBUILD_RATE_KEY = "rebuild_bytes_per_second"
+
+# The meta key holding the sha256 of each module behind the code
+# fingerprint, as JSON — what `code_change_reason` compares against.
+CODE_MODULES_KEY = "code_modules"
 
 
 class IndexState:
@@ -406,6 +505,11 @@ class AtofIndex:
                     state = self._rebuild(conn, reason)
                 else:
                     state = self._extend(conn, meta)
+                    if CODE_MODULES_KEY not in meta:
+                        # An index built before the per-module record was
+                        # kept gets one now, while its fingerprint matches.
+                        _write_meta(conn, {CODE_MODULES_KEY: json.dumps(
+                            _code_state(self.usage_shapes)[1])})
                 state.seconds = time.time() - started
                 # The speed of this rebuild is what the next one is estimated
                 # from (`rebuild_seconds_estimate`). `meta` outlives a rebuild,
@@ -418,13 +522,17 @@ class AtofIndex:
             return state
 
     def _staleness(self, conn, meta) -> Optional[str]:
-        """Why this index cannot be trusted, or None. See ADR 11."""
+        """Why this index cannot be trusted, or None. See ADR 11.
+
+        A reason whose meaning is not plain from its phrase is a `Reason`
+        carrying a note for the console."""
         if not meta:
             return "no index yet"
         if meta.get("index_version") != str(INDEX_VERSION):
             return "index built by a different index version"
         if meta.get("code_fingerprint") != code_fingerprint(self.usage_shapes):
-            return "the reader that derived it has changed"
+            return code_change_reason(meta.get(CODE_MODULES_KEY),
+                                      self.usage_shapes)
 
         try:
             stat = os.stat(self.log_path)
@@ -436,7 +544,9 @@ class AtofIndex:
 
         indexed_bytes = int(meta.get("indexed_bytes") or 0)
         if stat.st_size < indexed_bytes:
-            return "the log is shorter than the part already indexed"
+            return Reason(
+                "the log is shorter than the part already indexed",
+                "The ATOF log was truncated or replaced by a shorter one.")
         if indexed_bytes == 0:
             return None
 
@@ -444,9 +554,13 @@ class AtofIndex:
         try:
             head = read_bytes_at(self.log_path, 0, head_len)
         except OSError:
-            return "the log's head could not be re-read"
+            return Reason(
+                "the log's head could not be re-read",
+                "Reading the ATOF log failed: a storage fault, or its permissions changed.")
         if hashlib.sha256(head).hexdigest() != meta.get("head_sha256"):
-            return "the log's head has changed (rewritten in place)"
+            return Reason(
+                "the log's head has changed (rewritten in place)",
+                "Something rewrote the start of the ATOF log, or a crash damaged it.")
 
         # The seam: the last line we indexed must still be exactly where and
         # what we recorded. This is the check that survives a rewrite which
@@ -456,11 +570,17 @@ class AtofIndex:
         try:
             tail = read_bytes_at(self.log_path, tail_offset, tail_length)
         except OSError:
-            return "the last indexed line could not be re-read"
+            return Reason(
+                "the last indexed line could not be re-read",
+                "Reading the ATOF log failed: a storage fault, or its permissions changed.")
         if hashlib.sha256(tail).hexdigest() != meta.get("tail_sha256"):
-            return "the bytes under the index have moved"
+            return Reason(
+                "the bytes under the index have moved",
+                "Something rewrote the ATOF log before its end, or a crash damaged it.")
         if not tail.endswith(b"\n"):
-            return "the indexed region does not end at a line boundary"
+            return Reason(
+                "the indexed region does not end at a line boundary",
+                "Something rewrote the ATOF log before its end, or a crash damaged it.")
         return None
 
     def _rebuild(self, conn, reason: str) -> IndexState:
@@ -578,9 +698,11 @@ class AtofIndex:
             dev, ino = stat.st_dev, stat.st_ino
         except OSError:
             dev = ino = 0
+        fingerprint, per_module = _code_state(self.usage_shapes)
         _write_meta(conn, {
             "index_version": str(INDEX_VERSION),
-            "code_fingerprint": code_fingerprint(self.usage_shapes),
+            "code_fingerprint": fingerprint,
+            CODE_MODULES_KEY: json.dumps(per_module),
             "log_path": os.path.abspath(self.log_path),
             "log_dev": str(dev),
             "log_ino": str(ino),

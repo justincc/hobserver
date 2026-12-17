@@ -50,8 +50,8 @@ rather than felt as a hang on the first page:
 
 ```
 Turns: ATOF index reused from cache (662,786 lines)
-Turns: ATOF index is stale (the reader that derived it has changed); rebuilding — 1.9 GB to read, about 19s at the last rebuild's speed
-Turns: ATOF index rebuilt in 18.8s (662,786 lines) — the reader that derived it has changed
+Turns: ATOF index is stale (the code that built it has changed: plugins/turns/spans.py); rebuilding — 1.9 GB to read, about 19s at the last rebuild's speed
+Turns: ATOF index rebuilt in 18.8s (662,786 ATOF log lines)
 ```
 
 It is deliberately not indented like the banner: it is a separate line printed
@@ -68,6 +68,9 @@ Two things to expect from it:
   forces a rebuild**, because the stored fields mean whatever those files meant
   when they wrote them. Under `--dev` each such edit restarts the worker, so
   the rebuild — and its line — land at that startup rather than on a request.
+- **A rebuild says why.** When the reason alone does not say what to do,
+  a second line explains it. Some reasons mean no code or log was changed
+  on purpose, as after a crash or storage fault; those say so.
 
 The startup build does not replace the per-request refresh (the index still
 extends as the log grows on every request); it moves the one expensive case,

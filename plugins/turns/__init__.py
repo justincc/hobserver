@@ -19,6 +19,7 @@ import importlib
 import os
 import re
 import time
+from typing import Optional
 
 from flask import (Blueprint, abort, current_app, redirect, render_template,
                    request, url_for)
@@ -439,20 +440,23 @@ def _cache_share_context():
     return {"cache_share_band": band, "cache_share_bands": bands}
 
 
-def _index_report(state) -> str:
+def _index_report(state, announced: Optional[str] = None) -> str:
     """One console line saying what bringing the index up to date came to.
 
     The distinction the reader is usually after is reused-vs-rebuilt: a
     rebuild re-reads the whole log (~20 s on a multi-gigabyte one) and is the
-    reason a first page can stall, so it names why it happened and how long it
-    took. Reuse and a small extend are the fast, ordinary cases.
+    reason a first page can stall, so it says how long it took, and why it
+    happened unless that is `announced`, the reason the line before it gave.
+    Reuse and a small extend are the fast, ordinary cases.
     """
     # "ATOF log lines" not just "lines": the count is how far through the log
     # the index reaches, not a number of turns, spans or index rows.
     lines = f"{state.indexed_lines:,} ATOF log lines"
     if state.action == "rebuilt":
-        return (f"ATOF index rebuilt in {state.seconds:.1f}s ({lines}) — "
-                f"{state.reason}")
+        rebuilt = f"ATOF index rebuilt in {state.seconds:.1f}s ({lines})"
+        if state.reason and state.reason != announced:
+            rebuilt += f" — {state.reason}"
+        return rebuilt
     if state.action == "extended":
         return (f"ATOF index extended in {state.seconds:.1f}s "
                 f"(+{state.lines:,} lines, {lines} total)")
@@ -514,13 +518,16 @@ def _warm_index(app):
         if reason is not None:
             console(f"Turns: ATOF index is stale ({reason}); rebuilding — "
                     f"{_rebuild_estimate(index)}")
+            note = getattr(reason, "note", None)
+            if note:
+                console(f"Turns: {note}")
         state = index.refresh()
     except Exception as exc:  # noqa: BLE001 - a bad index must not stop serving
         console(f"Turns: could not read the ATOF index "
                 f"({type(exc).__name__}: {exc}); will retry on first request")
         return
     app.extensions["atof_index"] = index
-    console(f"Turns: {_index_report(state)}")
+    console(f"Turns: {_index_report(state, announced=reason)}")
 
 
 def get_index() -> AtofIndex:

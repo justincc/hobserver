@@ -230,6 +230,7 @@ def test_a_rewrite_that_kept_size_and_head_is_caught_at_the_seam(index, log):
     state = index.refresh()
     assert state.action == "rebuilt"
     assert "moved" in state.reason
+    assert "a crash damaged it" in state.reason.note
     assert [e.uuid for e in index.events()][-1] == "zzzzzz"
 
 
@@ -241,9 +242,7 @@ def test_a_changed_reader_invalidates_the_derived_fields(index, log,
     index.refresh()
     monkeypatch.setattr("plugins.turns.atof_index.code_fingerprint",
                         lambda *_: "a-different-reader")
-    state = index.refresh()
-    assert state.action == "rebuilt"
-    assert "reader" in state.reason
+    assert index.refresh().action == "rebuilt"
 
 
 def test_the_fingerprint_covers_every_module_a_projection_goes_through():
@@ -255,11 +254,86 @@ def test_the_fingerprint_covers_every_module_a_projection_goes_through():
 
     from plugins.turns import atof_index
 
-    source = inspect.getsource(atof_index.code_fingerprint)
+    source = inspect.getsource(atof_index._fingerprinted_modules)
     for module in ("_atof_reader", "_providers", "_spans", "_assembler"):
         assert module in source, module
     # and the projection really does go through the one that moved
     assert "user_message_from_data" in inspect.getsource(atof_index.project)
+
+
+def _module_record(index):
+    with sqlite3.connect(index.db_path) as conn:
+        return json.loads(conn.execute(
+            "SELECT value FROM meta WHERE key = 'code_modules'").fetchone()[0])
+
+
+def _set_meta(index, key, value):
+    with sqlite3.connect(index.db_path) as conn:
+        conn.execute("UPDATE meta SET value = ? WHERE key = ?", (value, key))
+
+
+def test_a_code_change_names_the_modules_that_changed(index, log):
+    write(log, mark("a", 1))
+    index.refresh()
+    record = _module_record(index)
+    record["plugins.turns.spans"] = "an-older-spans"
+    _set_meta(index, "code_modules", json.dumps(record))
+    _set_meta(index, "code_fingerprint", "an-older-fingerprint")
+    state = index.refresh()
+    assert state.action == "rebuilt"
+    assert state.reason == ("the code that built it has changed: "
+                            "plugins/turns/spans.py")
+    assert state.reason.note is None
+
+
+def test_a_damaged_fingerprint_with_no_code_change_says_so(index, log):
+    """What a crash that damages the index's meta, rather than any edit,
+    looks like: the fingerprint differs but every module matches."""
+    write(log, mark("a", 1))
+    index.refresh()
+    _set_meta(index, "code_fingerprint", "damaged")
+    state = index.refresh()
+    assert state.action == "rebuilt"
+    assert state.reason == "its record of the code that built it is damaged"
+    assert state.reason.note.startswith("No code has changed")
+
+
+def test_an_unreadable_module_is_named(index, log, monkeypatch):
+    write(log, mark("a", 1))
+    index.refresh()
+    from plugins.turns import atof_index
+    real_open = open
+
+    def failing_open(path, *args, **kwargs):
+        if str(path).endswith("spans.py"):
+            raise OSError("I/O error")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", failing_open)
+    reason = atof_index.code_change_reason(
+        json.dumps(_module_record(index)))
+    assert reason == ("could not read plugins/turns/spans.py to check the "
+                      "code that built it")
+    assert "rebuilds once more" in reason.note
+
+
+def test_a_damaged_module_record_says_so(index, log):
+    write(log, mark("a", 1))
+    index.refresh()
+    _set_meta(index, "code_modules", "{not json")
+    _set_meta(index, "code_fingerprint", "x")
+    reason = index.refresh().reason
+    assert reason == "its record of the code that built it is damaged"
+    assert reason.note.startswith("No code has changed")
+
+
+def test_an_index_without_a_module_record_gains_one_when_reused(index, log):
+    write(log, mark("a", 1))
+    index.refresh()
+    with sqlite3.connect(index.db_path) as conn:
+        conn.execute("DELETE FROM meta WHERE key = 'code_modules'")
+    assert index.refresh().action != "rebuilt"
+    assert "plugins.turns.spans" in _module_record(index)
 
 
 def test_a_changed_index_version_invalidates_it(index, log):
@@ -627,7 +701,8 @@ def test_changing_the_shape_table_invalidates_the_index(tmp_path, log):
     AtofIndex(str(log), db, (_acme_shape(),) + USAGE_SHAPES).refresh()
     state = AtofIndex(str(log), db, USAGE_SHAPES).refresh()
     assert state.action == "rebuilt"
-    assert "reader" in state.reason
+    assert state.reason == ("the code that built it has changed: "
+                            "plugins/turns/tests/test_atof_index.py")
 
 
 def test_hydration_reads_a_payload_back_with_the_same_shapes(tmp_path, log):

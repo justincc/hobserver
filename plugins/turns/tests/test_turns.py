@@ -3410,9 +3410,16 @@ def test_index_report_distinguishes_reuse_from_rebuild():
 
     rebuilt = _index_report(_index_state(
         "rebuilt", indexed_lines=99, seconds=18.8,
-        reason="the reader that derived it has changed"))
+        reason="the code that built it has changed"))
     assert "rebuilt in 18.8s" in rebuilt
-    assert "the reader that derived it has changed" in rebuilt
+    assert "the code that built it has changed" in rebuilt
+
+    # the reason the "is stale" line already gave is not said again
+    announced = _index_report(_index_state(
+        "rebuilt", indexed_lines=99, seconds=18.8,
+        reason="the code that built it has changed"),
+        announced="the code that built it has changed")
+    assert announced == "ATOF index rebuilt in 18.8s (99 ATOF log lines)"
 
     extended = _index_report(_index_state(
         "extended", indexed_lines=100, lines=3, seconds=0.2))
@@ -3467,6 +3474,8 @@ def test_startup_says_how_big_a_coming_rebuild_is_and_how_long(tmp_path,
     size = atof.stat().st_size
     assert f"{size} B to read, about" in second
     assert "at the last rebuild's speed" in second
+    # the fingerprint was damaged with no code changed, and the note says so
+    assert "Turns: No code has changed." in second
 
 
 def test_a_rough_duration_names_the_unit_worth_saying():

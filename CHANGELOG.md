@@ -17,6 +17,10 @@ and provider-spec vocabularies) may still change between releases — see
   detail it shows the command, timings, hermes' note (including when a wait
   was clamped) and the output it returned. See
   `docs/design/span-rendering.md`.
+- **An ATOF index rebuild explains itself.** A rebuild for a code change
+  names the changed files, and an unusual reason gets a line saying what it
+  means, including when no code changed and a crash is the likely cause. See
+  `docs/running/startup-and-console.md`.
 
 ## [0.3.7] - 2026-12-04
 
