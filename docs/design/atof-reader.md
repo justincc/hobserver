@@ -9,6 +9,7 @@ memory).
 | line reader | `tailer.py` | byte offsets → complete lines |
 | parser | `atof_reader.py` | one line → one typed event |
 | index | `atof_index.py` | events → a cached spine; payloads stay in the log |
+| builder | `index_builder.py` | runs a long index refresh in the background, behind a holding page |
 | assembler | `assembler.py` | events → sessions → turns → waterfall |
 | span readings | `spans.py` | the `Span` itself, and what one span's payloads mean |
 
@@ -317,6 +318,9 @@ and the whole set costs a `stat` and two small reads.
    under `--dev` the rebuild lands at the restart the edit triggers rather than
    on the first request (see
    [startup-and-console.md](../running/startup-and-console.md)).
+
+A rebuild sets a `rebuilding` key before it drops the rows and clears it with its
+last write, so an index whose rebuild was cut off reads as stale.
 
 A failing check deletes the rows and rebuilds. There is no migration path and
 no repair: deleting the SQLite file costs a rebuild and nothing else.

@@ -346,6 +346,22 @@ REBUILD_RATE_KEY = "rebuild_bytes_per_second"
 CODE_MODULES_KEY = "code_modules"
 
 
+# The meta key set while a rebuild runs and cleared with its last write, so
+# an index whose rebuild was cut off is not taken for a finished one.
+REBUILDING_KEY = "rebuilding"
+
+
+class LongRefresh(Exception):
+    """Raised by `AtofIndex.refresh` in place of reading more log than its
+    caller allowed. `reason` is why a rebuild is due, or None when the index
+    is sound and only has `size` bytes of new log to catch up on."""
+
+    def __init__(self, reason: Optional[str], size: int):
+        super().__init__(reason or "new log to read")
+        self.reason = reason
+        self.size = size
+
+
 class IndexState:
     """What the last refresh did, for the console and `/_status`."""
 
@@ -376,6 +392,9 @@ class AtofIndex:
         # together, and a changed table has to invalidate it.
         self.usage_shapes = tuple(usage_shapes) if usage_shapes else None
         self.state = IndexState()
+        # Bytes of log the refresh now running has read. Written without the
+        # lock, which that refresh holds throughout, so a page can report it.
+        self.bytes_read = 0
         self._lock = threading.Lock()
         # Deserialised-event cache. Rebuilding the whole turn model on every
         # append means events() is called each time the extent moves; without
@@ -481,26 +500,37 @@ class AtofIndex:
             with self._db() as conn:
                 return self._staleness(conn, _read_meta(conn))
 
-    def rebuild_seconds_estimate(self) -> Optional[float]:
-        """Roughly how long a from-scratch rebuild of the log as it stands
-        would take: its size at the speed the last rebuild of this index ran.
-        None when no rebuild has been timed yet, or the log cannot be read."""
+    def rebuild_seconds_estimate(self, size: Optional[int] = None
+                                 ) -> Optional[float]:
+        """Roughly how long reading `size` bytes of log would take, at the
+        speed the last rebuild of this index ran; the whole log as it stands
+        when no size is given. None when no rebuild has been timed yet, or
+        the log cannot be read."""
         with self._lock:
             with self._db() as conn:
                 rate = _read_meta(conn).get(REBUILD_RATE_KEY)
         try:
             rate = float(rate)
-            size = file_size(self.log_path)
+            size = file_size(self.log_path) if size is None else size
         except (TypeError, ValueError, OSError):
             return None
         return size / rate if rate > 0 else None
 
-    def refresh(self) -> IndexState:
+    def refresh(self, max_bytes: Optional[int] = None) -> IndexState:
+        """Bring the index up to date with the log. With `max_bytes`, raises
+        `LongRefresh` and changes nothing when that means reading more log
+        than this."""
         with self._lock:
             started = time.time()
             with self._db() as conn:
                 meta = _read_meta(conn)
                 reason = self._staleness(conn, meta)
+                if max_bytes is not None:
+                    size = file_size(self.log_path)
+                    if reason is None:
+                        size -= int(meta.get("indexed_bytes") or 0)
+                    if size > max_bytes:
+                        raise LongRefresh(reason, size)
                 if reason is not None:
                     state = self._rebuild(conn, reason)
                 else:
@@ -528,6 +558,9 @@ class AtofIndex:
         carrying a note for the console."""
         if not meta:
             return "no index yet"
+        if meta.get(REBUILDING_KEY):
+            return Reason("its last rebuild did not finish",
+                          "Hobserver was stopped or restarted while it ran.")
         if meta.get("index_version") != str(INDEX_VERSION):
             return "index built by a different index version"
         if meta.get("code_fingerprint") != code_fingerprint(self.usage_shapes):
@@ -591,6 +624,8 @@ class AtofIndex:
         # column, say, which `CREATE TABLE IF NOT EXISTS` would not add to a
         # table already standing and `DELETE FROM` would leave missing until
         # the first insert failed. `meta` is kept: it holds the generation.
+        _write_meta(conn, {REBUILDING_KEY: "1"})
+        conn.commit()
         for table in ("events", "parse_errors", "stream_activity"):
             conn.execute(f"DROP TABLE IF EXISTS {table}")
         conn.executescript(_SCHEMA)
@@ -630,10 +665,12 @@ class AtofIndex:
         line_no = from_line_no - 1
         consumed = from_offset
         last: Optional[Tuple[int, int]] = None
+        self.bytes_read = 0
 
         for offset, length, text in read_lines(self.log_path, from_offset):
             line_no += 1
             consumed = offset + length
+            self.bytes_read = consumed - from_offset
             last = (offset, length)
             if not text.strip():
                 continue
@@ -714,6 +751,7 @@ class AtofIndex:
             "indexed_bytes": str(state.indexed_bytes),
             "indexed_lines": str(state.indexed_lines),
             "generation": str(generation),
+            REBUILDING_KEY: "",
         })
         state.event_rows = conn.execute(
             "SELECT count(*) AS n FROM events").fetchone()["n"]

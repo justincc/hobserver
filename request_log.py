@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from typing import Optional
 
 STATUS_PATH = "/_status"
 # The status page refreshes itself, so watching it does not mean watching a
@@ -107,15 +108,20 @@ def format_status(snapshot: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def log_error_response(logger, method: str, target: str, status: int) -> bool:
+def log_error_response(logger, method: str, target: str, status: int,
+                       retry_after: Optional[str] = None) -> bool:
     """Log a response the console must not hide. Returns whether it logged.
 
     Successes are the silent case — the tally at /_status is what accounts for
     those. 5xx is logged at error and 4xx at warning, so the two can be told
     apart by level: a 404 is usually a stale URL after a rename, while a 500 is
     this app failing to read what it was pointed at.
+
+    A 503 carrying `Retry-After` is silent too: it is a page saying to come
+    back shortly, which reloads itself every few seconds, and whatever sent it
+    says on the console what it is waiting for.
     """
-    if 200 <= status < 400:
+    if 200 <= status < 400 or (status == 503 and retry_after):
         return False
     logger.log(logging.ERROR if status >= 500 else logging.WARNING,
                "%s %s -> %s", method, target, status)

@@ -31,6 +31,7 @@ from plugins.turns import fulltext, skills, skill_provenance, skill_index
 from plugins.turns.assembler import assemble, containing_turn
 from plugins.turns.atof_index import (AtofIndex, default_index_path,
                                         hydrate_span, hydrate_turn)
+from plugins.turns.index_builder import IndexBuilder, IndexBuilding
 from plugins.turns.tailer import file_size
 from providers import USAGE_SHAPES, check_shapes
 from scope_spec import (SpecTable, check_readers, check_result_readers,
@@ -475,30 +476,53 @@ def _duration_human(seconds: float) -> str:
     return f"{hours} h {minutes} min" if minutes else f"{hours} h"
 
 
-def _rebuild_estimate(index) -> str:
-    """How long the coming rebuild should take, for the line said before it:
-    the log's size at the speed of the last timed rebuild, or just the size
-    when there has been none."""
-    try:
-        size = bytes_human(file_size(index.log_path))
-    except OSError:
-        return "this can take some time on a large log"
-    estimate = index.rebuild_seconds_estimate()
-    if estimate is None:
-        return f"{size} to read, no earlier rebuild to estimate the time from"
-    return (f"{size} to read, about {_duration_human(estimate)} at the "
-            "last rebuild's speed")
+def _read_estimate(size: int, seconds: Optional[float]) -> str:
+    """How long reading `size` bytes of log should take, for the line said
+    before it: `seconds`, at the speed of the last timed rebuild, or just the
+    size when there has been none."""
+    if seconds is None:
+        return (f"{bytes_human(size)} to read, no earlier rebuild to estimate "
+                "the time from")
+    return (f"{bytes_human(size)} to read, about {_duration_human(seconds)} at "
+            "the last rebuild's speed")
+
+
+def _announce_refresh(reason: Optional[str], size: int,
+                      seconds: Optional[float]) -> None:
+    """Say on the console that a refresh worth mentioning is starting."""
+    estimate = _read_estimate(size, seconds)
+    if reason is None:
+        console(f"Turns: ATOF index is behind the log; catching up — {estimate}")
+        return
+    console(f"Turns: ATOF index is stale ({reason}); rebuilding — {estimate}")
+    note = getattr(reason, "note", None)
+    if note:
+        console(f"Turns: {note}")
+
+
+def _announce_failure(exc: Exception) -> None:
+    console(f"Turns: could not read the ATOF index "
+            f"({type(exc).__name__}: {exc}); will retry on request")
+
+
+def _new_builder(index: AtofIndex) -> IndexBuilder:
+    return IndexBuilder(
+        index,
+        on_start=lambda build: _announce_refresh(build.reason, build.size,
+                                                 build.estimate),
+        on_done=lambda build, state: console(
+            f"Turns: {_index_report(state, announced=build.reason)}"),
+        on_error=_announce_failure)
 
 
 def _warm_index(app):
-    """Bring the index up to date once at startup, and say on the console
-    whether that reused the cache or rebuilt it.
+    """Bring the index up to date at startup, and say on the console whether
+    that reused the cache or rebuilt it.
 
-    The refresh happens on every request anyway (`_assembly`); doing it here
-    as well moves a possible full rebuild out of the first page load — where
-    it looks like a hang — and into startup, where the line below explains the
-    pause. The index is stored under the key `get_index` reads, so the first
-    request finds it already current rather than refreshing a second time.
+    A refresh too long for a request runs in the background from here, so the
+    app starts serving at once and this tab shows a holding page until it is
+    done (`index_builder`). The builder is stored where `get_builder` looks,
+    so the first request finds the same one.
 
     Degrades per component (design principle 1): a log that is absent, or an
     index that will not open, is the tab's own to report at request time, so
@@ -508,39 +532,63 @@ def _warm_index(app):
     if not os.path.exists(path):
         return
     db_path = app.config.get("ATOF_INDEX_DB") or default_index_path(path)
-    shapes = app.config.get("USAGE_SHAPES")
-    index = AtofIndex(path, db_path, shapes)
+    index = AtofIndex(path, db_path, app.config.get("USAGE_SHAPES"))
+    builder = _new_builder(index)
     try:
-        # Said before the work, not after: a from-scratch rebuild is the one
-        # case that goes quiet for many seconds, and a reader watching an
-        # unexplained pause is exactly who this line is for.
         reason = index.rebuild_pending()
-        if reason is not None:
-            console(f"Turns: ATOF index is stale ({reason}); rebuilding — "
-                    f"{_rebuild_estimate(index)}")
-            note = getattr(reason, "note", None)
-            if note:
-                console(f"Turns: {note}")
-        state = index.refresh()
-    except Exception as exc:  # noqa: BLE001 - a bad index must not stop serving
-        console(f"Turns: could not read the ATOF index "
-                f"({type(exc).__name__}: {exc}); will retry on first request")
+        size = file_size(path)
+        if reason is not None and size <= builder.max_bytes:
+            _announce_refresh(reason, size, index.rebuild_seconds_estimate())
+        state = builder.refresh()
+    except IndexBuilding:
+        app.extensions["atof_builder"] = builder
+        console("Turns: serving a holding page until the index is ready")
         return
-    app.extensions["atof_index"] = index
+    except Exception as exc:  # noqa: BLE001 - a bad index must not stop serving
+        _announce_failure(exc)
+        return
+    app.extensions["atof_builder"] = builder
     console(f"Turns: {_index_report(state, announced=reason)}")
 
 
-def get_index() -> AtofIndex:
-    """The app-lifetime index for the configured ATOF path."""
+def get_builder() -> IndexBuilder:
+    """The app-lifetime index for the configured ATOF path, with what keeps
+    it current."""
     path = current_app.config["ATOF_PATH"]
     db_path = current_app.config.get("ATOF_INDEX_DB") or default_index_path(path)
     shapes = current_app.config.get("USAGE_SHAPES")
-    index = current_app.extensions.get("atof_index")
+    builder = current_app.extensions.get("atof_builder")
+    index = builder.index if builder is not None else None
     if (index is None or index.log_path != path or index.db_path != db_path
             or index.usage_shapes != (tuple(shapes) if shapes else None)):
-        index = AtofIndex(path, db_path, shapes)
-        current_app.extensions["atof_index"] = index
-    return index
+        builder = _new_builder(AtofIndex(path, db_path, shapes))
+        current_app.extensions["atof_builder"] = builder
+    return builder
+
+
+# How often the holding page reloads itself.
+HOLDING_REFRESH_SECONDS = 3
+
+
+@bp.errorhandler(IndexBuilding)
+def _holding_page(exc):
+    """What every page of this tab is while the index is being built.
+
+    A 503, so the live-poll script leaves a page that is already open as it
+    is until there is something to swap in. The `Refresh` header reloads the
+    address asked for, which becomes the real page once the index is ready.
+    """
+    build = exc.build
+    left = build.seconds_left
+    return render_template(
+        "turns/building.html", build=build,
+        percent=int(build.fraction * 100),
+        left=_duration_human(left) if left is not None else None,
+        elapsed=_duration_human(build.elapsed),
+        refresh_seconds=HOLDING_REFRESH_SECONDS), 503, {
+            "Refresh": str(HOLDING_REFRESH_SECONDS),
+            "Retry-After": str(max(HOLDING_REFRESH_SECONDS, round(left or 0))),
+            "Cache-Control": "no-store"}
 
 
 @bp.app_template_filter("us_dur")
@@ -653,9 +701,12 @@ def _assembly():
     once payloads are out of the picture, so the result is kept until the
     index reports a different extent or a rebuild. Both pages call this, so
     the strip and the waterfall always describe the same moment.
+
+    Raises `IndexBuilding` while the index cannot be read, which
+    `_holding_page` answers.
     """
-    index = get_index()
-    state = index.refresh()
+    builder = get_builder()
+    index, state = builder.index, builder.refresh()
     key = (state.generation, state.indexed_bytes, state.indexed_lines)
     cached = current_app.extensions.get("atof_assembly")
     if cached is not None and cached[0] == key:
@@ -746,6 +797,11 @@ def live_token():
     reloading on every tick, and no real change is ever missed. A shorter file
     (rotation or overwrite) is a different token too, so that reloads as well.
     """
+    # No token while the index is being built: a page that took one would
+    # count the change as seen, though it could not be shown it.
+    builder = current_app.extensions.get("atof_builder")
+    if builder is not None and builder.building:
+        raise IndexBuilding(builder.building)
     size = _log_token()
     # no-store: the whole point is to detect a change the instant it lands, so
     # a browser or proxy serving even a few-seconds-stale size would defeat it —
@@ -773,9 +829,9 @@ def index():
     last_us = max((s.last_us for s in assembly.sessions
                    if s.last_us is not None), default=None)
     atof_path = current_app.config["ATOF_PATH"]
-    # refresh() is the same cheap call _assembly just made; it carries the
-    # count of log lines the index has read — one entry per JSONL line.
-    index_state = get_index().refresh()
+    # What the refresh in _assembly came to: it carries the count of log
+    # lines the index has read — one entry per JSONL line.
+    index_state = get_builder().index.state
     now_us = int(time.time() * 1_000_000)
     inflight = _inflight_entries(assembly, now_us)
     return render_template(

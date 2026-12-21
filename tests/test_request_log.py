@@ -45,6 +45,12 @@ def test_server_error_and_client_error_differ_in_level():
                                                     logging.ERROR]
 
 
+def test_a_503_saying_when_to_come_back_is_not_logged():
+    logger = FakeLogger()
+    assert log_error_response(logger, "GET", "/turns/", 503, "3") is False
+    assert log_error_response(logger, "GET", "/turns/", 500, "3") is True
+
+
 def werkzeug_record(message):
     """One of the reloader's messages, as werkzeug logs it."""
     return logging.LogRecord("werkzeug", logging.INFO, __file__, 1,

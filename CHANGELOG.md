@@ -21,6 +21,10 @@ and provider-spec vocabularies) may still change between releases — see
   shows its action, targets or filters, and outcome. In detail it shows what an
   MCP install runs and the state of each connection. See
   `docs/design/span-rendering.md`.
+- **Hobserver serves pages while the ATOF index is rebuilt.** The Turns tab
+  shows why the index is being rebuilt, how far it has got and about how long
+  is left, then opens the page you asked for. Other tabs work throughout. See
+  `docs/running/startup-and-console.md`.
 - **An ATOF index rebuild explains itself.** A rebuild for a code change
   names the changed files, and an unusual reason gets a line saying what it
   means, including when no code changed and a crash is the likely cause. See

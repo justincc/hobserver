@@ -104,7 +104,8 @@ def create_app(tabs, dev=False):
         log_error_response(app.logger, request.method,
                            request.full_path if request.query_string
                            else request.path,
-                           response.status_code)
+                           response.status_code,
+                           response.headers.get("Retry-After"))
         return response
 
     @app.route(STATUS_PATH)

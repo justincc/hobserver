@@ -44,37 +44,43 @@ It is listed with the sources because that is where a reader looks for "which
 files is this thing touching", but it is not one: it is derived entirely from
 the log and **safe to delete at any time**.
 
-The Turns tab brings this index up to date once at startup — before it
-serves — and prints a line for what that came to, so a slow start is explained
-rather than felt as a hang on the first page:
+The Turns tab brings this index up to date at startup and prints a line for
+what that came to:
 
 ```
 Turns: ATOF index reused from cache (662,786 lines)
 Turns: ATOF index is stale (the code that built it has changed: plugins/turns/spans.py); rebuilding — 1.9 GB to read, about 19s at the last rebuild's speed
+Turns: serving a holding page until the index is ready
 Turns: ATOF index rebuilt in 18.8s (662,786 ATOF log lines)
 ```
 
 It is deliberately not indented like the banner: it is a separate line printed
 after the banner, not part of it.
 
-Two things to expect from it:
+A refresh with more than 50 MB of log to read runs in the background, at
+startup or later, such as when the log is replaced under a running app
+(`plugins/turns/index_builder.py`). Until it finishes, every page of the Turns
+tab is a **holding page**. It gives the reason, the progress and the time left,
+and reloads itself into the page that was asked for. Other tabs are unaffected.
+The holding page is a 503 with `Retry-After`, which the console does not log. A
+Turns page that was already open keeps what it shows and catches up afterwards.
+
+What to expect from it:
 
 - **A from-scratch build takes roughly ten seconds per gigabyte of log**, once.
-  When a rebuild is coming the tab says so first, so the pause that follows is
-  accounted for. That line gives the log's size, and an estimate of the time
+  When a rebuild is coming the tab says so first. That line gives the log's size, and an estimate of the time
   based on how fast the last rebuild ran. The first build has no estimate. Later starts reuse the cache, which is the point of persisting
   it, and report `reused`.
 - **Editing `atof_reader.py`, `spans.py`, `assembler.py` or `atof_index.py`
   forces a rebuild**, because the stored fields mean whatever those files meant
   when they wrote them. Under `--dev` each such edit restarts the worker, so
-  the rebuild — and its line — land at that startup rather than on a request.
+  the rebuild — and its line — land at that startup. A rebuild cut off by
+  a restart or by stopping hobserver starts again from the beginning.
 - **A rebuild says why.** When the reason alone does not say what to do,
   a second line explains it. Some reasons mean no code or log was changed
   on purpose, as after a crash or storage fault; those say so.
 
-The startup build does not replace the per-request refresh (the index still
-extends as the log grows on every request); it moves the one expensive case,
-a full rebuild, out of the first page load and onto the console.
+The index also extends on every request as the log grows.
 
 ## Checking the db before serving
 
@@ -111,7 +117,7 @@ requests are not logged, and points at `/_status`.
 
 `request_log.py` keeps the console usable despite the 2-3 s live polls:
 successful (2xx/3xx) responses are not logged at all, on any path, and only
-errors appear.
+errors appear. The one error left out is a 503 with `Retry-After`.
 
 **The app logs the errors itself**, from the same `after_request` hook that
 keeps the tally — `log_error_response`, warning for a 4xx and error for a 5xx,

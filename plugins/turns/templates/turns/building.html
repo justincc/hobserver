@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}preparing turns — Hobserver{% endblock %}
+{# In place of any page of this tab while the ATOF index is built in the
+   background (index_builder.py). The Refresh header reloads it. #}
+{% block content %}
+<h2>Preparing the Turns tab</h2>
+<p class="notice">
+  {% if build.reason %}
+  Hobserver is rebuilding its index of the ATOF log
+  ({{ build.size | bytes_human }}). Reason: {{ build.reason }}.
+  {% else %}
+  Hobserver is reading {{ build.size | bytes_human }} added to the ATOF log
+  since it was last indexed.
+  {% endif %}
+</p>
+<p>
+  <progress max="100" value="{{ percent }}"></progress>
+  {{ percent }}% ·
+  {% if left %}about {{ left }} left{% else %}estimating the time left{% endif %}
+  · running for {{ elapsed }}
+</p>
+<p>This page reloads every {{ refresh_seconds }} seconds and opens what you
+asked for when the index is ready. Other tabs work as usual. The log itself is
+only read, never changed.</p>
+{% endblock %}
