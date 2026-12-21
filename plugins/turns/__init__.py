@@ -584,8 +584,7 @@ def _holding_page(exc):
         "turns/building.html", build=build,
         percent=int(build.fraction * 100),
         left=_duration_human(left) if left is not None else None,
-        elapsed=_duration_human(build.elapsed),
-        refresh_seconds=HOLDING_REFRESH_SECONDS), 503, {
+        elapsed=_duration_human(build.elapsed)), 503, {
             "Refresh": str(HOLDING_REFRESH_SECONDS),
             "Retry-After": str(max(HOLDING_REFRESH_SECONDS, round(left or 0))),
             "Cache-Control": "no-store"}
