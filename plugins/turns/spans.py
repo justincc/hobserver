@@ -766,6 +766,153 @@ class Span:
     def workdir(self) -> Optional[str]:
         return self._start_str("workdir")
 
+    # --- manage_connections ---------------------------------------------
+    # Hosted app accounts and plain MCP servers (`manage_connections` in
+    # $HERMES_SOURCE/tools/connectors/tool.py). The start payload is the call:
+    # `action`, its targets under `connectors`, and for a status the
+    # `kind` / `state` / `query` filters. The end payload's keys vary by
+    # action: status gives `connectors` and `mcp_servers`; an action on
+    # targets gives `targets`, each with the `state` it reached; rename gives
+    # `renamed`; display gives `connected` and `newly_connected`.
+
+    def _connections_start(self) -> dict:
+        if self.name != "manage_connections":
+            return {}
+        return _as_dict(self.start_data) or {}
+
+    def _connections_end(self) -> dict:
+        if self.name != "manage_connections":
+            return {}
+        return _as_dict(self.end_data) or {}
+
+    @property
+    def connection_action(self) -> Optional[str]:
+        """The action asked for; hermes reads a call without one as status."""
+        if self.name != "manage_connections":
+            return None
+        return _str_or_none(self._connections_start().get("action")) or "status"
+
+    @property
+    def connection_targets(self) -> list:
+        """What the call named, one entry each: `name` (with the account's
+        alias, and the new one for a rename), and for an MCP install `runs`
+        (the URL or command line) and `env_keys` (the secrets the user is
+        asked for). `headers` and `env` values are left in the log."""
+        raw = self._connections_start().get("connectors")
+        targets = []
+        for entry in raw if isinstance(raw, list) else [raw]:
+            if isinstance(entry, str):
+                entry = {"name": entry}
+            if not isinstance(entry, dict) or not _str_or_none(entry.get("name")):
+                continue
+            name = entry["name"]
+            if alias := _str_or_none(entry.get("alias")):
+                name += f" ({alias})"
+            if to := _str_or_none(entry.get("to")):
+                name += f" → {to}"
+            args, keys = entry.get("args"), entry.get("env_keys")
+            command = [entry.get("command"),
+                       *(args if isinstance(args, list) else [])]
+            targets.append({
+                "name": name,
+                "runs": _str_or_none(entry.get("url")) or " ".join(
+                    c for c in command if isinstance(c, str)) or None,
+                "env_keys": ", ".join(k for k in keys if isinstance(k, str))
+                            if isinstance(keys, list) else None})
+        return targets
+
+    @property
+    def connection_filter(self) -> Optional[str]:
+        """The filters a status asked for, on one line."""
+        start = self._connections_start()
+        return " · ".join(f"{key} {start[key]}"
+                          for key in ("query", "kind", "state")
+                          if _str_or_none(start.get(key))) or None
+
+    @property
+    def connection_outcome(self) -> Optional[str]:
+        """What came back, in a few words: how many connections a status
+        found, or the states an action's targets reached."""
+        end = self._connections_end()
+        parts = []
+        for key, noun in (("connectors", "hosted connector"),
+                          ("mcp_servers", "MCP server")):
+            if isinstance(end.get(key), list):
+                count = len(end[key])
+                parts.append(f"{count} {noun}" + ("" if count == 1 else "s"))
+        if end.get("hosted_available") is False:
+            parts.append("hosted connectors unavailable")
+        if isinstance(end.get("targets"), list):
+            states = [t["state"] for t in end["targets"]
+                      if isinstance(t, dict) and _str_or_none(t.get("state"))]
+            parts += (states if len(states) == 1 else
+                      [f"{states.count(s)} {s}" for s in dict.fromkeys(states)])
+        if isinstance(end.get("renamed"), dict):
+            parts.append("renamed")
+        if isinstance(end.get("newly_connected"), list):
+            parts.append(f"{len(end['newly_connected'])} newly connected")
+        return " · ".join(parts) or None
+
+    @property
+    def connection_rows(self) -> list:
+        """Each connection the call returned: its `name`, `state`, `facts`
+        and hermes' `detail` or error about it. A hosted connector reports
+        `connected` as a boolean, read here as the state it means. A target's
+        `connect_url` is left out: it is a live authorization link."""
+        end = self._connections_end()
+        rows = []
+        for key in ("connectors", "mcp_servers", "targets"):
+            entries = end.get(key)
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict):
+                    continue
+                name = (_str_or_none(entry.get("name"))
+                        or _str_or_none(entry.get("connector")))
+                if name is None:
+                    continue
+                if alias := _str_or_none(entry.get("alias")):
+                    name += f" ({alias})"
+                state = _str_or_none(entry.get("state"))
+                if state is None and isinstance(entry.get("connected"), bool):
+                    state = "connected" if entry["connected"] else "not_connected"
+                facts = ["hosted" if key == "connectors" else
+                         _str_or_none(entry.get("kind")),
+                         _str_or_none(entry.get("transport"))]
+                tools = entry.get("tool_count")
+                if isinstance(tools, int) and not isinstance(tools, bool):
+                    facts.append(f"{tools} tool" + ("" if tools == 1 else "s"))
+                if step := _str_or_none(entry.get("next_action")):
+                    facts.append(f"next: {step}")
+                accounts = entry.get("accounts")
+                for account in accounts if isinstance(accounts, list) else []:
+                    if isinstance(account, dict):
+                        label = (_str_or_none(account.get("alias"))
+                                 or _str_or_none(account.get("label")))
+                        if label:
+                            facts.append(f"account {label}")
+                rows.append({"name": name, "state": state,
+                             "facts": " · ".join(f for f in facts if f),
+                             "detail": _str_or_none(entry.get("error"))
+                                       or _str_or_none(entry.get("detail"))})
+        for name in end.get("connected") if isinstance(end.get("connected"), list) else []:
+            if isinstance(name, str):
+                rows.append({"name": name, "state": "connected",
+                             "facts": "hosted", "detail": None})
+        return rows
+
+    @property
+    def connection_hosted_error(self) -> Optional[str]:
+        """Why a status could not list hosted connectors, when it still
+        listed the MCP servers and so did not fail."""
+        return _str_or_none(self._connections_end().get("hosted_error"))
+
+    @property
+    def connection_note(self) -> Optional[str]:
+        """hermes' sentence to the model about what to do next."""
+        end = self._connections_end()
+        return next((end[k] for k in ("note", "notice", "hint")
+                     if _str_or_none(end.get(k))), None)
+
     # --- process_manage -------------------------------------------------
     # hermes' handle on a background terminal process (`process_manage` in
     # $HERMES_SOURCE/tools/process_registry.py). The start payload is the

@@ -900,6 +900,23 @@ link worded **"↗ view output"**, as on [terminal](#terminal--command--workdir)
 
 Left-ellipsized (`.tail`) so the filename end survives a tight line.
 
+### manage_connections — `action`, its targets, and what came back
+
+Checked against `$HERMES_SOURCE/tools/connectors/` (`tool.py`, and
+`operation.py` for the `targets` an action returns). It covers hosted app
+accounts and plain MCP servers, and the end payload's keys depend on the
+action.
+
+- **Summary**: the action, the first target, a status call's filters, and the
+  outcome (`Span.connection_outcome`): how many connections a status found, or
+  the state an action's targets reached.
+- **Detail**: each target, with the URL or command an MCP install names and the
+  secrets it asks the user for. Then each connection returned, with its state,
+  facts and any error; why hosted connectors could not be listed; and hermes'
+  note to the model. The shared **"↗ view results"** link comes last.
+- **Left out**: an install's `headers` and `env` values, which may be
+  sensitive, and a target's `connect_url`, which is a live authorization link.
+
 ### memory — the in-prompt stores
 
 The other memory tool (`$HERMES_SOURCE/tools/memory_tool.py`): bounded

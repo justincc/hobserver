@@ -2166,3 +2166,92 @@ def test_a_poll_result_reads_its_preview_as_the_output():
 def test_a_process_list_result_stays_raw():
     assert read_tool_result("process_manage", json.dumps(
         {"processes": []})) is None
+
+
+# --- manage_connections ---------------------------------------------------
+# Result shapes from `_unified_status` in hermes' tools/connectors/tool.py and
+# `ConnectionOperation.result` in operation.py beside it.
+
+def _connections_span(start, end, name="manage_connections"):
+    lines = [
+        *session_scope_lines("s1"),
+        mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),
+        *scope_lines("C1", "tool", 1_100_000, 1_200_000, name=name,
+                     session="s1", turn="t1", start_data=start,
+                     end_data=json.dumps(end)),
+        mark_line("hermes.turn.end", 2_000_000, session="s1", turn="t1"),
+    ]
+    (span,) = assemble_lines(lines).sessions[0].turns[0].spans
+    return span
+
+
+def test_a_connection_status_that_found_nothing_says_so():
+    span = _connections_span(
+        {"action": "status", "query": "google"},
+        {"hosted_available": False, "mcp_servers": [], "hint": "Use install"})
+    assert span.connection_filter == "query google"
+    assert span.connection_outcome == (
+        "0 MCP servers · hosted connectors unavailable")
+    assert span.connection_targets == [] and span.connection_rows == []
+    assert span.connection_note == "Use install"
+
+
+def test_a_connection_status_lists_hosted_connectors_and_mcp_servers():
+    span = _connections_span({}, {
+        "connectors": [{"connector": "gmail", "connected": True,
+                        "accounts": [{"alias": "work", "label": "x"}]},
+                       {"connector": "linear", "connected": False}],
+        "mcp_servers": [{"name": "docs", "kind": "mcp", "transport": "http",
+                         "state": "needs_auth", "tool_count": 1,
+                         "next_action": "authorize", "error": "401"}]})
+    assert span.connection_action == "status"
+    assert span.connection_outcome == "2 hosted connectors · 1 MCP server"
+    assert span.connection_rows == [
+        {"name": "gmail", "state": "connected",
+         "facts": "hosted · account work", "detail": None},
+        {"name": "linear", "state": "not_connected", "facts": "hosted",
+         "detail": None},
+        {"name": "docs", "state": "needs_auth",
+         "facts": "mcp · http · 1 tool · next: authorize", "detail": "401"}]
+
+
+def test_connection_targets_read_in_every_form_the_tool_accepts():
+    def targets(raw):
+        return _connections_span({"action": "connect", "connectors": raw},
+                                 {}).connection_targets
+
+    assert [t["name"] for t in targets("gmail")] == ["gmail"]
+    assert [t["name"] for t in targets(["gmail", {"name": "linear"}, 3, {}])] \
+        == ["gmail", "linear"]
+    assert [t["name"] for t in targets(
+        {"name": "gmail", "alias": "old", "to": "new"})] == ["gmail (old) → new"]
+
+
+def test_an_actions_targets_are_counted_by_the_state_they_reached():
+    def outcome(*states):
+        return _connections_span(
+            {"action": "enable"},
+            {"targets": [{"name": "a", "kind": "mcp", "state": s}
+                         for s in states]}).connection_outcome
+
+    assert outcome("connected") == "connected"
+    assert outcome("connected", "skipped", "connected") == "2 connected · 1 skipped"
+
+
+def test_connection_rename_and_display_results_are_read():
+    renamed = _connections_span({"action": "rename"}, {
+        "renamed": {"connector": "gmail"}, "notice": "Tell the user"})
+    assert renamed.connection_outcome == "renamed"
+    assert renamed.connection_note == "Tell the user"
+    shown = _connections_span({"action": "display"}, {
+        "connected": ["gmail"], "newly_connected": ["gmail"], "suggested": []})
+    assert shown.connection_outcome == "1 newly connected"
+    assert [r["name"] for r in shown.connection_rows] == ["gmail"]
+
+
+def test_connection_readings_are_empty_on_another_tool():
+    span = _connections_span({"action": "status", "query": "x"},
+                             {"mcp_servers": [], "hint": "h"}, name="terminal")
+    assert span.connection_action is None and span.connection_filter is None
+    assert span.connection_outcome is None and span.connection_note is None
+    assert span.connection_rows == [] and span.connection_targets == []

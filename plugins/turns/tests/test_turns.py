@@ -600,6 +600,37 @@ def test_process_manage_wait_shows_its_outcome_command_and_output(tmp_path):
     assert "pip install --upgrade pip" in full
 
 
+def test_manage_connections_install_shows_its_target_and_outcome(tmp_path):
+    lines = [
+        mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),
+        *scope_lines("C1", "tool", 1_100_000, 1_300_000,
+                     name="manage_connections", session="s1", turn="t1",
+                     start_data={"action": "install", "connectors": [
+                         {"name": "docs", "mcp": True, "command": "npx",
+                          "args": ["docs-mcp"], "env_keys": ["DOCS_TOKEN"],
+                          "env": {"MODE": "env-value"}}]},
+                     end_data=json.dumps({
+                         "targets": [{"name": "docs", "kind": "mcp",
+                                      "state": "initiated",
+                                      "detail": "Waiting for sign-in",
+                                      "connect_url": "https://auth.example/x"}],
+                         "hosted_error": "gateway down",
+                         "note": "Ask the user to authorize"})),
+        mark_line("hermes.turn.end", 2_000_000, session="s1", turn="t1"),
+    ]
+    client = make_client(tmp_path, str(write_atof(tmp_path, lines)))
+    page = client.get("/turns/turn/s1/1000000").get_data(as_text=True)
+    assert ">install<" in page and ">docs<" in page
+    assert ">npx docs-mcp<" in page and "asks for DOCS_TOKEN" in page
+    assert ">initiated<" in page and "Waiting for sign-in" in page
+    assert "Ask the user to authorize" in page
+    assert "env-value" not in page and "auth.example" not in page
+    for label in ("action", "target", "connection", "detail", "hosted error",
+                  "note to model"):
+        assert f'<span class="gen-key key-col list-item">{label}</span>' in page
+        assert len(label) < 14, label
+
+
 def _skills_list_page(tmp_path, start_data, end_data):
     lines = [
         mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),

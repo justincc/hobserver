@@ -103,6 +103,39 @@ FILE_PATH = Scope(rows=[
     Row([Field("path", clip="tail", transform=tilde)]),
 ])
 
+# Hosted app accounts and MCP servers, inspected or changed. The summary says
+# what was done to what and how it came out. Detail adds what an install would
+# run or contact, each connection returned, and hermes' note to the model.
+MANAGE_CONNECTIONS = Scope(rows=[
+    Row([Field("connection_action", deco="action", label="action", key_col=True),
+         Field(first(mapped("connection_targets", "name")), font="mono",
+               title=joined(mapped("connection_targets", "name")),
+               more="connection_targets"),
+         Field("connection_filter"),
+         Field("connection_outcome", deco="cat", sep_if="connection_outcome")]),
+    Each("connection_targets", [
+        Row([Field(item("name"), font="mono", label="target", key_col=True),
+             Field(item("runs"), font="mono", clip="wrap", sep_if=item("runs")),
+             Field(item("env_keys"), deco="cat", prefix="asks for ",
+                   sep_if=item("env_keys"),
+                   title=const("Secrets the user is asked to enter; the "
+                               "values are not in the call."))],
+            layer="detail"),
+    ]),
+    Each("connection_rows", [
+        Row([Field(item("name"), font="mono", label="connection", key_col=True),
+             Field(item("state"), deco="tag"),
+             Field(item("facts"), deco="cat")], layer="detail"),
+        Row([Field(item("detail"), clip="wide-wrap", label="detail",
+                   key_col=True)], layer="detail"),
+    ]),
+    Row([Field("connection_hosted_error", clip="wide-wrap",
+               label="hosted error", key_col=True)], layer="detail"),
+    Row([Field("connection_note", clip="wide-wrap", label="note to model",
+               key_col=True)], layer="detail"),
+    _RESULT_IN_PROMPT,
+])
+
 # The in-prompt stores (MEMORY.md / USER.md), not mem0. Most writes are
 # entries being shortened to fit the char budget, so a batch reads as the
 # list of edits it is. The end payload's stats and current_entries are
@@ -454,6 +487,7 @@ SCOPES_BY_CATEGORY = {"llm": LLM}
 SCOPES = {
     "delegate_task": DELEGATE_TASK,
     "execute_code": EXECUTE_CODE,
+    "manage_connections": MANAGE_CONNECTIONS,
     "memory": MEMORY,
     "patch": PATCH,
     "process_manage": PROCESS_MANAGE,
