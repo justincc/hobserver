@@ -389,6 +389,10 @@ class Field:
 
     prefix     literal text inside the element, before the value ("in ").
     label      literal text in its own `<span>` before the element.
+    label_title  hover text for the label: literal text, like `label`, saying
+               what the value under that name is.
+    label_deco  a `deco` for the label: "key" for one that names the value
+               beside it. `key_col` is the same look in a column.
     key_col    draw `label` as a key in a column of its own: monospace and
                faint, a fixed width so the values of every row using it
                start at one edge, and shown in detail mode only. For a scope
@@ -424,6 +428,8 @@ class Field:
     deco: Optional[str] = None
     prefix: str = ""
     label: Optional[str] = None
+    label_title: Optional[str] = None
+    label_deco: Optional[str] = None
     key_col: bool = False
     transform: Optional[Callable[[str], str]] = None
     title: Any = None
@@ -480,7 +486,9 @@ class Field:
             "segments": segments,
             "title": title,
             "label": self.label,
-            "label_cls": "gen-key key-col list-item" if self.key_col else None,
+            "label_title": self.label_title,
+            "label_cls": ("gen-key key-col list-item" if self.key_col
+                          else _DECO_CLS.get(self.label_deco)),
             "lrm": self.clip == "tail",
             "more": more_count if more_count > 0 else 0,
             "copy_text": raw if self.copy else None,

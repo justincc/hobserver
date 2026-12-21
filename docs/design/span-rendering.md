@@ -240,7 +240,7 @@ what it means is left to the tooltip that was always carrying it.
   as well.
 
   The width is in `ch` and the key is monospace, so it is exactly the longest
-  label plus a space — `finish_reason` at 13, hence 14ch. **A key longer than
+  label plus a space — `hosted_available` at 16, hence 17ch. **A key longer than
   the column is the one row whose value does not line up**, and nothing but
   the column width prevents it, so a test asserts the reserved width still
   exceeds every label using it. That test matches `key-col` as a prefix and
@@ -910,10 +910,14 @@ action.
 - **Summary**: the action, the first target, a status call's filters, and the
   outcome (`Span.connection_outcome`): how many connections a status found, or
   the state an action's targets reached.
-- **Detail**: each target, with the URL or command an MCP install names and the
-  secrets it asks the user for. Then each connection returned, with its state,
-  facts and any error; why hosted connectors could not be listed; and hermes'
-  note to the model. The shared **"↗ view results"** link comes last.
+- **Detail**: the arguments, one row each: `query`, `kind`, `state`, and each
+  target with the URL or command an MCP install names and the secrets it asks
+  the user for. Then the result. A status' `hosted_available` and
+  `mcp_servers` are shown as the payload has them; hermes sends the first only
+  when it is false. Each hosted connector or action target has its state, facts
+  and any error. Last come why hosted connectors could not be listed; and hermes'
+  note to the model. The shared **"↗ view results"** link comes last. Each key
+  says what it is on hover (`label_title`).
 - **Left out**: an install's `headers` and `env` values, which may be
   sensitive, and a target's `connect_url`, which is a live authorization link.
 

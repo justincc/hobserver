@@ -822,12 +822,28 @@ class Span:
         return targets
 
     @property
-    def connection_filter(self) -> Optional[str]:
-        """The filters a status asked for, on one line."""
-        start = self._connections_start()
-        return " · ".join(f"{key} {start[key]}"
-                          for key in ("query", "kind", "state")
-                          if _str_or_none(start.get(key))) or None
+    def connection_hosted_available(self) -> Optional[str]:
+        """`hosted_available` as the payload gives it. hermes sends it only
+        when it is false; an available one shows as its connectors."""
+        value = self._connections_end().get("hosted_available")
+        return json.dumps(value) if isinstance(value, bool) else None
+
+    @property
+    def connection_mcp_servers(self) -> Optional[str]:
+        """`mcp_servers` as the payload gives it, one server to a line."""
+        servers = self._connections_end().get("mcp_servers")
+        if not isinstance(servers, list):
+            return None
+        if not servers:
+            return "[]"
+        return "[\n" + ",\n".join(
+            "  " + json.dumps(s, ensure_ascii=False) for s in servers) + "\n]"
+
+    @property
+    def connection_change(self) -> Optional[str]:
+        """The outcome of any action but a status, whose own keys say it."""
+        return (None if self.connection_action == "status"
+                else self.connection_outcome)
 
     @property
     def connection_outcome(self) -> Optional[str]:
@@ -841,7 +857,7 @@ class Span:
                 count = len(end[key])
                 parts.append(f"{count} {noun}" + ("" if count == 1 else "s"))
         if end.get("hosted_available") is False:
-            parts.append("hosted connectors unavailable")
+            parts.append("hosted unavailable")
         if isinstance(end.get("targets"), list):
             states = [t["state"] for t in end["targets"]
                       if isinstance(t, dict) and _str_or_none(t.get("state"))]
@@ -858,10 +874,11 @@ class Span:
         """Each connection the call returned: its `name`, `state`, `facts`
         and hermes' `detail` or error about it. A hosted connector reports
         `connected` as a boolean, read here as the state it means. A target's
-        `connect_url` is left out: it is a live authorization link."""
+        `connect_url` is left out: it is a live authorization link. MCP
+        servers a status found are `connection_mcp_servers`."""
         end = self._connections_end()
         rows = []
-        for key in ("connectors", "mcp_servers", "targets"):
+        for key in ("connectors", "targets"):
             entries = end.get(key)
             for entry in entries if isinstance(entries, list) else []:
                 if not isinstance(entry, dict):
@@ -876,13 +893,10 @@ class Span:
                 if state is None and isinstance(entry.get("connected"), bool):
                     state = "connected" if entry["connected"] else "not_connected"
                 facts = ["hosted" if key == "connectors" else
-                         _str_or_none(entry.get("kind")),
-                         _str_or_none(entry.get("transport"))]
+                         _str_or_none(entry.get("kind"))]
                 tools = entry.get("tool_count")
                 if isinstance(tools, int) and not isinstance(tools, bool):
                     facts.append(f"{tools} tool" + ("" if tools == 1 else "s"))
-                if step := _str_or_none(entry.get("next_action")):
-                    facts.append(f"next: {step}")
                 accounts = entry.get("accounts")
                 for account in accounts if isinstance(accounts, list) else []:
                     if isinstance(account, dict):

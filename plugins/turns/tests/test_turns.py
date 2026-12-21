@@ -592,9 +592,9 @@ def test_process_manage_wait_shows_its_outcome_command_and_output(tmp_path):
     # in the key column so their values start at one edge
     for label in ("action", "command", "asked", "note to model", "last line"):
         assert f'<span class="gen-key key-col list-item">{label}</span>' in page
-        # the column is 14ch (see test_the_llm_value_rows_start_at_one_edge);
+        # the column is 17ch (see test_the_llm_value_rows_start_at_one_edge);
         # a longer label would push its value off the edge
-        assert len(label) < 14, label
+        assert len(label) < 17, label
     full = client.get("/turns/span/P1/output").get_data(as_text=True)
     assert "Process output" in full
     assert "pip install --upgrade pip" in full
@@ -627,8 +627,37 @@ def test_manage_connections_install_shows_its_target_and_outcome(tmp_path):
     assert "env-value" not in page and "auth.example" not in page
     for label in ("action", "target", "connection", "detail", "hosted error",
                   "note to model"):
-        assert f'<span class="gen-key key-col list-item">{label}</span>' in page
-        assert len(label) < 14, label
+        assert re.search('<span class="gen-key key-col list-item" title="[^"]+">'
+                         f'{label}</span>', page), label
+        assert len(label) < 17, label
+
+
+def test_manage_connections_status_shows_its_arguments_and_raw_result(tmp_path):
+    lines = [
+        mark_line("hermes.turn.start", 1_000_000, session="s1", turn="t1"),
+        *scope_lines("C1", "tool", 1_100_000, 1_300_000,
+                     name="manage_connections", session="s1", turn="t1",
+                     start_data={"action": "status", "query": "google"},
+                     end_data='{"hosted_available": false, "mcp_servers": []}'),
+        mark_line("hermes.turn.end", 2_000_000, session="s1", turn="t1"),
+    ]
+    client = make_client(tmp_path, str(write_atof(tmp_path, lines)))
+    page = client.get("/turns/turn/s1/1000000").get_data(as_text=True)
+    # the collapsed line names the action and the filter in the same way, and
+    # gives no name to a filter the call did not use
+    line = page[page.index('span-detail list-compact"'):]
+    line = line[:line.index("</div>")]
+    assert re.findall(r'<span class="gen-key" title="[^"]+">(\w+)</span>\s*'
+                      r'<[^>]+>(\w+)<', line) == [
+        ("action", "status"), ("query", "google")]
+    assert "0 MCP servers · hosted unavailable" in page
+    for label, value in (("query", "google"), ("hosted_available", "false"),
+                         ("mcp_servers", "[]")):
+        assert re.search(
+            rf'key-col list-item" title="[^"]+">{label}</span>\s*'
+            rf'<[^>]+>{re.escape(value)}<',
+            page), label
+        assert len(label) < 17, label
 
 
 def _skills_list_page(tmp_path, start_data, end_data):

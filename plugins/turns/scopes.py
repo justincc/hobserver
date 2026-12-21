@@ -103,18 +103,66 @@ FILE_PATH = Scope(rows=[
     Row([Field("path", clip="tail", transform=tilde)]),
 ])
 
+# What each key of a manage_connections span's detail rows is, on hover.
+# Checked against $HERMES_SOURCE/tools/connectors/.
+_CONNECTION_KEYS = {
+    "action": "What the call asked for. status and display only look; "
+              "connect, reconnect and rename act on hosted app accounts; "
+              "install, enable, disable, remove and authorize act on MCP "
+              "servers.",
+    "query": "Status filter: only connections whose name contains this text. "
+             "For MCP servers, the transport is searched too.",
+    "kind": "Status filter: which connections to check — hosted app accounts "
+            "(hosted), MCP servers (mcp) or both (all).",
+    "state": "Status filter: only connections in this state.",
+    "target": "A hosted app or MCP server the call named, with the URL or "
+              "command when it is an MCP install.",
+    "hosted_available": "Whether this session can use hosted connectors: app "
+                        "accounts such as Gmail, connected through Nous "
+                        "Portal. hermes sends this only when it is false. It "
+                        "says nothing about MCP servers.",
+    "mcp_servers": "The MCP servers in hermes' own config that match the "
+                   "filters, as the result gives them. Empty means none "
+                   "matched, not that none are configured.",
+    "connection": "A hosted app account, or a target the action worked on, "
+                  "with the state it is in after the call.",
+    "detail": "What hermes said about the connection above: an error, or "
+              "where it has got to.",
+    "hosted error": "Why hosted connectors could not be listed "
+                    "(hosted_error). The MCP servers were still checked.",
+    "note to model": "What hermes told the model to do next: the result's "
+                     "note, notice or hint.",
+}
+
+
+def _connection_key(name, col=True):
+    """The `Field` arguments for one of those keys, in the key column or,
+    on the summary line, straight before its value."""
+    return {"label": name, "label_title": _CONNECTION_KEYS[name],
+            **({"key_col": True} if col else {"label_deco": "key"})}
+
+
 # Hosted app accounts and MCP servers, inspected or changed. The summary says
-# what was done to what and how it came out. Detail adds what an install would
-# run or contact, each connection returned, and hermes' note to the model.
+# what was done to what and how it came out. Detail gives each argument a row,
+# with what an install would run or contact, then what came back: a status'
+# `hosted_available` and `mcp_servers` as the payload has them, each other
+# connection returned, and hermes' note to the model.
 MANAGE_CONNECTIONS = Scope(rows=[
-    Row([Field("connection_action", deco="action", label="action", key_col=True),
+    Row([Field("connection_action", deco="action",
+               **_connection_key("action", col=False)),
          Field(first(mapped("connection_targets", "name")), font="mono",
                title=joined(mapped("connection_targets", "name")),
                more="connection_targets"),
-         Field("connection_filter"),
-         Field("connection_outcome", deco="cat", sep_if="connection_outcome")]),
+         *(Field(payload(key), **_connection_key(key, col=False))
+           for key in ("query", "kind", "state")),
+         Field("connection_outcome", deco="cat", sep_if="connection_outcome")],
+        layer="summary"),
+    Row([Field("connection_action", deco="action", **_connection_key("action")),
+         Field("connection_change", deco="cat")], layer="detail"),
+    *(Row([Field(payload(key), **_connection_key(key))], layer="detail")
+      for key in ("query", "kind", "state")),
     Each("connection_targets", [
-        Row([Field(item("name"), font="mono", label="target", key_col=True),
+        Row([Field(item("name"), font="mono", **_connection_key("target")),
              Field(item("runs"), font="mono", clip="wrap", sep_if=item("runs")),
              Field(item("env_keys"), deco="cat", prefix="asks for ",
                    sep_if=item("env_keys"),
@@ -122,17 +170,21 @@ MANAGE_CONNECTIONS = Scope(rows=[
                                "values are not in the call."))],
             layer="detail"),
     ]),
+    Row([Field("connection_hosted_available", font="mono",
+               **_connection_key("hosted_available"))], layer="detail"),
+    Row([Field("connection_mcp_servers", font="mono", clip="wide-wrap",
+               **_connection_key("mcp_servers"))], layer="detail"),
     Each("connection_rows", [
-        Row([Field(item("name"), font="mono", label="connection", key_col=True),
+        Row([Field(item("name"), font="mono", **_connection_key("connection")),
              Field(item("state"), deco="tag"),
              Field(item("facts"), deco="cat")], layer="detail"),
-        Row([Field(item("detail"), clip="wide-wrap", label="detail",
-                   key_col=True)], layer="detail"),
+        Row([Field(item("detail"), clip="wide-wrap",
+                   **_connection_key("detail"))], layer="detail"),
     ]),
     Row([Field("connection_hosted_error", clip="wide-wrap",
-               label="hosted error", key_col=True)], layer="detail"),
-    Row([Field("connection_note", clip="wide-wrap", label="note to model",
-               key_col=True)], layer="detail"),
+               **_connection_key("hosted error"))], layer="detail"),
+    Row([Field("connection_note", clip="wide-wrap",
+               **_connection_key("note to model"))], layer="detail"),
     _RESULT_IN_PROMPT,
 ])
 
