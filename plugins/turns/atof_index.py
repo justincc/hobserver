@@ -245,10 +245,7 @@ def code_change_reason(recorded: Optional[str], usage_shapes=None) -> Reason:
             "stash, otherwise a storage fault. If the file reads at the next "
             "start, that start rebuilds once more.")
     if recorded is None:
-        return Reason(
-            "the code that built it has changed",
-            "This index was built before it recorded which file changed; "
-            "later rebuilds name the file.")
+        return Reason("the code that built it has changed")
     try:
         stored = json.loads(recorded)
         if not isinstance(stored, dict):
@@ -535,11 +532,6 @@ class AtofIndex:
                     state = self._rebuild(conn, reason)
                 else:
                     state = self._extend(conn, meta)
-                    if CODE_MODULES_KEY not in meta:
-                        # An index built before the per-module record was
-                        # kept gets one now, while its fingerprint matches.
-                        _write_meta(conn, {CODE_MODULES_KEY: json.dumps(
-                            _code_state(self.usage_shapes)[1])})
                 state.seconds = time.time() - started
                 # The speed of this rebuild is what the next one is estimated
                 # from (`rebuild_seconds_estimate`). `meta` outlives a rebuild,

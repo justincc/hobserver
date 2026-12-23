@@ -327,12 +327,16 @@ def test_a_damaged_module_record_says_so(index, log):
     assert reason.note.startswith("No code has changed")
 
 
-def test_an_index_without_a_module_record_gains_one_when_reused(index, log):
+def test_a_code_change_without_a_module_record_names_no_module(index, log):
     write(log, mark("a", 1))
     index.refresh()
     with sqlite3.connect(index.db_path) as conn:
         conn.execute("DELETE FROM meta WHERE key = 'code_modules'")
-    assert index.refresh().action != "rebuilt"
+    _set_meta(index, "code_fingerprint", "an-older-fingerprint")
+    state = index.refresh()
+    assert state.action == "rebuilt"
+    assert state.reason == "the code that built it has changed"
+    assert state.reason.note is None
     assert "plugins.turns.spans" in _module_record(index)
 
 
